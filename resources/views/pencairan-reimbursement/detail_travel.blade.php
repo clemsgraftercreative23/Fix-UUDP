@@ -156,7 +156,7 @@
                 <table class="table table-bordered mb-2">
                     <tr>
                         <th>Transaction Date</th>
-                        <td class="bg-secondary">{{$data->date}}</td>
+                        <td class="bg-secondary">{{$item->date}}</td>
                         <th>Trip Type</th>
                         <td class="bg-secondary">{{ optional($item->tripType)->name ?? 'None' }}</td>
                         <th>Hotel At</th>
