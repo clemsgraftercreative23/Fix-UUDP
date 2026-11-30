@@ -1197,19 +1197,46 @@ $(document).ready(function(){
    * not re-sent, so they are not in .rt-day-hidden-file).
    */
   var RT_MAX_FILE_UPLOADS = {{ (int) ini_get('max_file_uploads') ?: 20 }};
+  var RT_MAX_POST_BYTES = {{ \App\Support\UploadLimits::safePostBytes() }};
+  function rtFmtMB(bytes) { return (bytes / 1048576).toFixed(1) + 'MB'; }
+  /**
+   * Keeps one submission inside BOTH server ceilings: the number of files
+   * (max_file_uploads) and their combined size (post_max_size). Past the size
+   * ceiling PHP discards the whole request -- every field and every file --
+   * and the user loses the page; a week of receipts at 1-3MB each reaches
+   * 8MB+ quickly. RT_MAX_POST_BYTES is 0 when the server sets no limit.
+   */
   function rtClampToUploadLimit(files) {
-    var room = Math.max(0, RT_MAX_FILE_UPLOADS - $('.rt-day-hidden-file').length);
-    if (files.length <= room) {
-      return files;
+    var count = 0;
+    var used = 0;
+    $('.rt-day-hidden-file').each(function () {
+      count++;
+      var f = this.files && this.files[0];
+      used += f ? f.size : 0;
+    });
+    var kept = [];
+    var overCount = [];
+    var overSize = [];
+    files.forEach(function (f) {
+      if (!f) { kept.push(f); return; }
+      if (count >= RT_MAX_FILE_UPLOADS) { overCount.push(f); return; }
+      if (RT_MAX_POST_BYTES > 0 && used + f.size > RT_MAX_POST_BYTES) { overSize.push(f); return; }
+      kept.push(f);
+      count++;
+      used += f.size;
+    });
+    var names = function (list) { return list.map(function (f) { return f.name + ' (' + rtFmtMB(f.size) + ')'; }).join(', '); };
+    var msg = [];
+    if (overCount.length) {
+      msg.push('A single submission can carry at most ' + RT_MAX_FILE_UPLOADS + ' newly uploaded files, so these were NOT attached: ' + names(overCount) + '.');
     }
-    rtAlertModal(
-      'A single submission can carry at most ' + RT_MAX_FILE_UPLOADS + ' newly uploaded files. '
-      + 'Only ' + room + ' more can be attached, so these were NOT attached: '
-      + files.slice(room).map(function (f) { return f.name; }).join(', ')
-      + '. Save as DRAFT first, then add the remaining files from the draft.',
-      'Too Many Files'
-    );
-    return files.slice(0, room);
+    if (overSize.length) {
+      msg.push('The files of a single submission may total at most ' + rtFmtMB(RT_MAX_POST_BYTES) + ' (server limit); ' + rtFmtMB(used) + ' is already attached. These were NOT attached: ' + names(overSize) + '.');
+    }
+    if (msg.length) {
+      rtAlertModal(msg.join('<br><br>') + '<br><br>Save as DRAFT first, then add the remaining files from the draft.', 'Too Many / Too Large Files');
+    }
+    return kept;
   }
 
   function rtAddDayHiddenFile(i, uid, file, docType) {
@@ -3277,6 +3304,8 @@ $(document).ready(function(){
   // at save time.
 
 </script>
+
+@include('reimbursement-travel.partials.ajax-save', ['formId' => 'travel_overseas_reimbursement_form'])
 
 @endpush
 @endsection
