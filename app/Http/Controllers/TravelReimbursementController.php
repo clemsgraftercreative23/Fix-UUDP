@@ -3701,10 +3701,21 @@ class TravelReimbursementController extends Controller
                 ->map(function ($v) { return (int) $v; })
                 ->filter(function ($v) { return $v > 0; })
                 ->values();
+            // A saved day-level file the user re-tagged to an Expense Detail row
+            // (the "+" button does this on its own, see autoTagFirstUntaggedFile())
+            // is posted under keep_attachment_ids[row], not keep_day_attachment_ids.
+            // It must survive this delete; it is copied onto its row below and the
+            // day-level original is dropped afterwards.
+            $rowTaggedKeepIds = collect((array) ($value['keep_attachment_ids'] ?? []))
+                ->flatten()
+                ->map(function ($v) { return (int) $v; })
+                ->filter(function ($v) { return $v > 0; })
+                ->values();
+            $protectedDayIds = $keptDayIds->merge($rowTaggedKeepIds)->unique()->values();
             ReimbursementAttachment::where('detail_type', 'reimbursement_travel')
                 ->where('detail_id', $travelId)
-                ->when($keptDayIds->isNotEmpty(), function ($q) use ($keptDayIds) {
-                    $q->whereNotIn('id', $keptDayIds->all());
+                ->when($protectedDayIds->isNotEmpty(), function ($q) use ($protectedDayIds) {
+                    $q->whereNotIn('id', $protectedDayIds->all());
                 }, function ($q) use ($value) {
                     // No keep marker at all (legacy payload): keep everything.
                     if (!array_key_exists('keep_day_present', (array) $value)) {
@@ -3712,6 +3723,12 @@ class TravelReimbursementController extends Controller
                     }
                 })
                 ->delete();
+
+            // A saved file the user moved from an Expense Detail row to "General"
+            // (or whose row was removed) comes back in keep_day_attachment_ids but
+            // is still stored against the row, so the delete above ignores it and
+            // nothing re-creates it at day level: it just vanished. Copy it up.
+            $this->promoteRowAttachmentsToDay($keptDayIds->all(), $idMain, $travelId);
         }
 
         // Any new day-level upload is kept -- also "proof" files (ticket,
@@ -3731,6 +3748,7 @@ class TravelReimbursementController extends Controller
 
         DB::select(DB::raw("UPDATE reimbursement_travel_details SET status=0  WHERE reimbursement_travel_id = '$travelId'"));
 
+        $savedRowTags = [];
         foreach ($details as $j => $v) {
             if (!is_array($v)) {
                 continue;
@@ -3814,6 +3832,38 @@ class TravelReimbursementController extends Controller
             );
             $new->evidence = $allAttachmentNames[0] ?? '';
             $new->save();
+            $savedRowTags[(string) $j] = true;
+        }
+
+        // A kept file tagged to a row that was not saved (the row was removed, or
+        // skipped for a blank cost type) used to be dropped here and then purged
+        // by the orphan cleanup in updateAllItems() -- the user's evidence just
+        // vanished. Keep it at day level instead.
+        $this->rescueKeptAttachmentsOfUnsavedRows($keepRows, $savedRowTags, $idMain, $travelId);
+
+        // Day-level files that were copied onto a saved row: remove the day-level
+        // original so the file is not listed twice (unless the form also kept it
+        // at day level on purpose).
+        if ($this->attachmentTableReady()) {
+            $movedIds = [];
+            foreach ($keepRows as $tag => $rawIds) {
+                if (!isset($savedRowTags[(string) $tag])) {
+                    continue;
+                }
+                foreach ((array) $rawIds as $id) {
+                    if ((int) $id > 0) {
+                        $movedIds[] = (int) $id;
+                    }
+                }
+            }
+            $stillDay = array_map('intval', (array) ($value['keep_day_attachment_ids'] ?? []));
+            $movedIds = array_values(array_diff(array_unique($movedIds), $stillDay));
+            if (!empty($movedIds)) {
+                ReimbursementAttachment::where('detail_type', 'reimbursement_travel')
+                    ->where('detail_id', $travelId)
+                    ->whereIn('id', $movedIds)
+                    ->delete();
+            }
         }
 
         DB::select(DB::raw("DELETE FROM reimbursement_travel_details WHERE reimbursement_travel_id = '$travelId' AND status=0"));
@@ -3821,6 +3871,103 @@ class TravelReimbursementController extends Controller
         $this->syncTravelDayTotalAfterDetailsSave($travelId);
 
         return ['no_invoice' => $dayInvoice['no_invoice']];
+    }
+
+    /**
+     * @param array<int, int> $keptIds ids posted as keep_day_attachment_ids
+     */
+    private function promoteRowAttachmentsToDay(array $keptIds, int $idMain, int $travelId): void
+    {
+        if (empty($keptIds)) {
+            return;
+        }
+        $haveDay = ReimbursementAttachment::where('detail_type', 'reimbursement_travel')
+            ->where('detail_id', $travelId)
+            ->whereIn('id', $keptIds)
+            ->pluck('id')
+            ->all();
+        $needed = array_values(array_diff($keptIds, $haveDay));
+        if (empty($needed)) {
+            return;
+        }
+        $dayNames = ReimbursementAttachment::where('detail_type', 'reimbursement_travel')
+            ->where('detail_id', $travelId)
+            ->pluck('file_name')
+            ->all();
+        $rows = ReimbursementAttachment::where('detail_type', 'reimbursement_travel_details')
+            ->where('reimbursement_id', $idMain)
+            ->whereIn('id', $needed)
+            ->orderBy('id')
+            ->get();
+        foreach ($rows as $att) {
+            if (in_array((string) $att->file_name, $dayNames, true)) {
+                continue;
+            }
+            ReimbursementAttachment::create([
+                'reimbursement_id' => $idMain,
+                'module' => 'travel',
+                'detail_type' => 'reimbursement_travel',
+                'detail_id' => $travelId,
+                'file_name' => $att->file_name,
+                'original_name' => $att->original_name,
+                'doc_type' => $this->normalizeDocType($att->doc_type ?? null),
+                'mime_type' => $att->mime_type,
+                'file_size' => (int) $att->file_size,
+                'created_by' => auth()->id(),
+            ]);
+            $dayNames[] = (string) $att->file_name;
+        }
+    }
+
+    /**
+     * @param array<int|string, mixed> $keepRows   posted keep_attachment_ids[rowTag][]
+     * @param array<string, bool>      $savedRowTags row indexes that produced a detail row
+     */
+    private function rescueKeptAttachmentsOfUnsavedRows(array $keepRows, array $savedRowTags, int $idMain, int $travelId): void
+    {
+        if (!$this->attachmentTableReady()) {
+            return;
+        }
+        $ids = [];
+        foreach ($keepRows as $tag => $rawIds) {
+            if (isset($savedRowTags[(string) $tag])) {
+                continue;
+            }
+            foreach ((array) $rawIds as $id) {
+                if ((int) $id > 0) {
+                    $ids[] = (int) $id;
+                }
+            }
+        }
+        if (empty($ids)) {
+            return;
+        }
+        $already = ReimbursementAttachment::where('detail_type', 'reimbursement_travel')
+            ->where('detail_id', $travelId)
+            ->pluck('file_name')
+            ->all();
+        $rows = ReimbursementAttachment::where('detail_type', 'reimbursement_travel_details')
+            ->where('reimbursement_id', $idMain)
+            ->whereIn('id', array_unique($ids))
+            ->orderBy('id')
+            ->get();
+        foreach ($rows as $att) {
+            if (in_array((string) $att->file_name, $already, true)) {
+                continue;
+            }
+            ReimbursementAttachment::create([
+                'reimbursement_id' => $idMain,
+                'module' => 'travel',
+                'detail_type' => 'reimbursement_travel',
+                'detail_id' => $travelId,
+                'file_name' => $att->file_name,
+                'original_name' => $att->original_name,
+                'doc_type' => $this->normalizeDocType($att->doc_type ?? null),
+                'mime_type' => $att->mime_type,
+                'file_size' => (int) $att->file_size,
+                'created_by' => auth()->id(),
+            ]);
+        }
     }
 
     /**
@@ -3861,7 +4008,8 @@ class TravelReimbursementController extends Controller
                 ->values();
             $oldAttachments = $keepIds->isEmpty()
                 ? collect()
-                : ReimbursementAttachment::where('detail_type', 'reimbursement_travel_details')
+                : ReimbursementAttachment::whereIn('detail_type', ['reimbursement_travel_details', 'reimbursement_travel'])
+                    ->where('reimbursement_id', $reimbursementId)
                     ->whereIn('id', $keepIds->all())
                     ->orderBy('id')
                     ->get();
@@ -3907,6 +4055,52 @@ class TravelReimbursementController extends Controller
         );
 
         return array_values(array_filter(array_merge($keptFileNames, $newFiles)));
+    }
+
+    /**
+     * Legacy per-day save: a row skipped for a blank cost type is not recreated,
+     * so its stored files used to become orphans (then re-attached by guesswork
+     * or lost). Keep them at day level instead.
+     */
+    private function keepAttachmentsOfSkippedRow(Request $request, int $rowIndex, int $idMain, int $travelId): void
+    {
+        if (!$this->attachmentTableReady()) {
+            return;
+        }
+        $q = ReimbursementAttachment::where('reimbursement_id', $idMain)
+            ->where('detail_type', 'reimbursement_travel_details');
+        $keep = collect((array) data_get($request->input('keep_attachment_ids', []), $rowIndex, []))
+            ->map(function ($v) { return (int) $v; })
+            ->filter(function ($v) { return $v > 0; })
+            ->all();
+        $oldId = $request->id_detail[$rowIndex] ?? '';
+        if (!empty($keep)) {
+            $q->whereIn('id', $keep);
+        } elseif ($oldId !== '' && ctype_digit((string) $oldId)) {
+            $q->where('detail_id', (int) $oldId);
+        } else {
+            return;
+        }
+        $already = ReimbursementAttachment::where('detail_type', 'reimbursement_travel')
+            ->where('detail_id', $travelId)->pluck('file_name')->all();
+        foreach ($q->orderBy('id')->get() as $att) {
+            if (in_array((string) $att->file_name, $already, true)) {
+                continue;
+            }
+            ReimbursementAttachment::create([
+                'reimbursement_id' => $idMain,
+                'module' => 'travel',
+                'detail_type' => 'reimbursement_travel',
+                'detail_id' => $travelId,
+                'file_name' => $att->file_name,
+                'original_name' => $att->original_name,
+                'doc_type' => $this->normalizeDocType($att->doc_type ?? null),
+                'mime_type' => $att->mime_type,
+                'file_size' => (int) $att->file_size,
+                'created_by' => auth()->id(),
+            ]);
+            $already[] = (string) $att->file_name;
+        }
     }
 
     /**
@@ -4656,7 +4850,8 @@ class TravelReimbursementController extends Controller
                 if ($allowIncomplete && $hasUploadedEvidence && $draftFallbackCostTypeId > 0) {
                     $costTypeId = (string) $draftFallbackCostTypeId;
                 } else {
-                continue;
+                    $this->keepAttachmentsOfSkippedRow($request, $i, (int) $id_main, (int) $id_travel);
+                    continue;
                 }
             }
 
@@ -4935,6 +5130,7 @@ class TravelReimbursementController extends Controller
         for ($i=0; $i < $count_; $i++) {
             $costTypeId = isset($request->cost_type_id[$i]) ? trim((string) $request->cost_type_id[$i]) : '';
             if ($costTypeId === '') {
+                $this->keepAttachmentsOfSkippedRow($request, $i, (int) $id_main, (int) $id_travel);
                 continue;
             }
 
@@ -5198,6 +5394,7 @@ class TravelReimbursementController extends Controller
         for ($i=0; $i < $count_; $i++) {
             $costTypeId = isset($request->cost_type_id[$i]) ? trim((string) $request->cost_type_id[$i]) : '';
             if ($costTypeId === '') {
+                $this->keepAttachmentsOfSkippedRow($request, $i, (int) $id_main, (int) $id_travel);
                 continue;
             }
 
