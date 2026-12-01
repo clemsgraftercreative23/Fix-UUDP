@@ -19,3 +19,11 @@
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^ index.php [L]
 </IfModule>
+# Allow up to 25 files per submission (PHP default is 20).
+# Guarded so it only applies under mod_php; PHP-FPM/CGI reads public/.user.ini instead.
+<IfModule mod_php7.c>
+    php_value max_file_uploads 25
+</IfModule>
+<IfModule mod_php.c>
+    php_value max_file_uploads 25
+</IfModule>
