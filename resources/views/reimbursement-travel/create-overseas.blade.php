@@ -801,7 +801,7 @@
                 @else
                 <a class="btn btn-danger text-right" href="{{route('reimbursement-travel.index')}}">CANCEL</a>&nbsp;
                 <button class="btn btn-primary" type="submit" id="action_button" name="save">SUBMIT</button>&nbsp;
-                <button class="btn btn-warning" type="submit" id="action_button_draft" name="save_draft">DRAFT</button>
+                <button class="btn btn-warning" type="submit" id="action_button_draft" name="save_draft" formnovalidate>DRAFT</button>
                 @endif
             </div>
             <br />
