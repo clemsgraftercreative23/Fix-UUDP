@@ -511,6 +511,13 @@
                 <td>{{$dt->payment_type}}</td>
             </tr>
             @endforeach
+            @if(!empty($item->approval_notes))
+            <tr>
+                <td colspan="2"><b>Additional Notes</b></td>
+                <td colspan="10" style="white-space: pre-line;">{{ $item->approval_notes }}@if(!empty($item->approval_notes_by))
+— {{ $item->approval_notes_by }}{{ $item->approval_notes_at ? ', '.$item->approval_notes_at : '' }}@endif</td>
+            </tr>
+            @endif
             
                 @php
                     $sectionTotal = \App\Support\TravelDayTotal::compute($item, $item->details ?? collect());
