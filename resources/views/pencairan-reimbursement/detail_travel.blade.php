@@ -224,6 +224,17 @@
                 @endforeach
 
                 <tfoot>
+                    @if(!empty($item->approval_notes))
+                    <tr>
+                        <th>Additional Notes</th>
+                        <td colspan="8">
+                            <div style="white-space: pre-line;">{{ $item->approval_notes }}</div>
+                            @if(!empty($item->approval_notes_by))
+                                <small class="text-muted">— {{ $item->approval_notes_by }}{{ $item->approval_notes_at ? ', '.$item->approval_notes_at : '' }}</small>
+                            @endif
+                        </td>
+                    </tr>
+                    @endif
                     <tr>
                         <td>Total</td>
                         <td class="bg-secondary text-right" colspan="7">{{number_format($item->total,0,',','.')}}</td>
