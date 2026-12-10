@@ -3697,32 +3697,7 @@ class TravelReimbursementController extends Controller
         // it after the append wiped the just-uploaded evidence (its id is never
         // in the "kept" list).
         if ($this->attachmentTableReady()) {
-            $keptDayIds = collect((array) ($value['keep_day_attachment_ids'] ?? []))
-                ->map(function ($v) { return (int) $v; })
-                ->filter(function ($v) { return $v > 0; })
-                ->values();
-            // A saved day-level file the user re-tagged to an Expense Detail row
-            // (the "+" button does this on its own, see autoTagFirstUntaggedFile())
-            // is posted under keep_attachment_ids[row], not keep_day_attachment_ids.
-            // It must survive this delete; it is copied onto its row below and the
-            // day-level original is dropped afterwards.
-            $rowTaggedKeepIds = collect((array) ($value['keep_attachment_ids'] ?? []))
-                ->flatten()
-                ->map(function ($v) { return (int) $v; })
-                ->filter(function ($v) { return $v > 0; })
-                ->values();
-            $protectedDayIds = $keptDayIds->merge($rowTaggedKeepIds)->unique()->values();
-            ReimbursementAttachment::where('detail_type', 'reimbursement_travel')
-                ->where('detail_id', $travelId)
-                ->when($protectedDayIds->isNotEmpty(), function ($q) use ($protectedDayIds) {
-                    $q->whereNotIn('id', $protectedDayIds->all());
-                }, function ($q) use ($value) {
-                    // No keep marker at all (legacy payload): keep everything.
-                    if (!array_key_exists('keep_day_present', (array) $value)) {
-                        $q->whereRaw('1 = 0');
-                    }
-                })
-                ->delete();
+            $keptDayIds = $this->pruneRemovedDayAttachments($value, $travelId);
 
             // A saved file the user moved from an Expense Detail row to "General"
             // (or whose row was removed) comes back in keep_day_attachment_ids but
@@ -3871,6 +3846,37 @@ class TravelReimbursementController extends Controller
         $this->syncTravelDayTotalAfterDetailsSave($travelId);
 
         return ['no_invoice' => $dayInvoice['no_invoice']];
+    }
+
+    /**
+     * Delete the day-level files the user removed; returns the posted
+     * keep_day_attachment_ids. A day file re-tagged to a row ("+" button or the
+     * row dropdown) comes back under keep_attachment_ids[row] and must survive,
+     * or it is gone before syncBulkDayRowAttachments() can copy it (claim 2036).
+     */
+    private function pruneRemovedDayAttachments(array $value, int $travelId)
+    {
+        $toIds = function ($ids) {
+            return collect($ids)->flatten()
+                ->map(function ($v) { return (int) $v; })
+                ->filter(function ($v) { return $v > 0; })
+                ->values();
+        };
+        $keptDayIds = $toIds((array) ($value['keep_day_attachment_ids'] ?? []));
+        $protectedDayIds = $keptDayIds->merge($toIds((array) ($value['keep_attachment_ids'] ?? [])))->unique()->values();
+        ReimbursementAttachment::where('detail_type', 'reimbursement_travel')
+            ->where('detail_id', $travelId)
+            ->when($protectedDayIds->isNotEmpty(), function ($q) use ($protectedDayIds) {
+                $q->whereNotIn('id', $protectedDayIds->all());
+            }, function ($q) use ($value) {
+                // No keep marker at all (legacy payload): keep everything.
+                if (!array_key_exists('keep_day_present', $value)) {
+                    $q->whereRaw('1 = 0');
+                }
+            })
+            ->delete();
+
+        return $keptDayIds;
     }
 
     /**
