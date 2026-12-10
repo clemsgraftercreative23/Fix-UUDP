@@ -207,7 +207,19 @@
                     <td>{{number_format($dt->idr_rate,0,',','.')}}</td>
                     
                     <td>{{$dt->payment_type}}</td>
-                    <td><a href="{{ URL::to('/') }}/images/file_bukti/{{$dt->evidence}}" target="_blank"><i class="fa fa-file"></i></a></td>
+                    {{-- Same source as reimbursement-travel/detail: the legacy evidence column
+                         holds only the first file and is blank for some rows, which rendered a
+                         link to the bare folder (nginx 403, claim 2072). --}}
+                    <td>
+                        @foreach (\App\Support\TravelAttachmentResolver::rowsForDetail((int) $data->id, (int) $dt->id, (string) ($dt->evidence ?? ''), (string) ($dt->destination ?? ''), (int) ($dt->cost_type_id ?? 0)) as $att)
+                            @if (($att['file_name'] ?? '') !== '')
+                                <div>
+                                    <a href="{{ URL::to('/') }}/images/file_bukti/{{ $att['file_name'] }}" target="_blank" title="{{ $att['original_name'] ?? $att['file_name'] }}"><i class="fa fa-file"></i></a>
+                                    <span class="badge {{ ($att['doc_type'] ?? 'invoice') === 'proof' ? 'badge-secondary' : 'badge-info' }}" style="font-weight:400;">{{ ($att['doc_type'] ?? 'invoice') === 'proof' ? 'Supporting Proof' : 'Invoice / Receipt' }}</span>
+                                </div>
+                            @endif
+                        @endforeach
+                    </td>
                 </tr>
                 @endforeach
 
@@ -218,6 +230,19 @@
                     </tr>
                 </tfoot>
                 </table>
+                @php $dayAtts = array_filter(\App\Support\TravelAttachmentResolver::rowsForDay((int) $item->id), function ($a) { return ($a['file_name'] ?? '') !== ''; }); @endphp
+                @if (!empty($dayAtts))
+                <div class="mb-2">
+                    <strong>Day evidence</strong>
+                    <small class="text-muted">(uploaded for the whole day, not tied to a specific row)</small>
+                    @foreach ($dayAtts as $att)
+                        <div>
+                            <a href="{{ URL::to('/') }}/images/file_bukti/{{ $att['file_name'] }}" target="_blank"><i class="fa fa-file"></i> {{ $att['original_name'] ?? $att['file_name'] }}</a>
+                            <span class="badge {{ ($att['doc_type'] ?? 'invoice') === 'proof' ? 'badge-secondary' : 'badge-info' }}" style="font-weight:400;">{{ ($att['doc_type'] ?? 'invoice') === 'proof' ? 'Supporting Proof' : 'Invoice / Receipt' }}</span>
+                        </div>
+                    @endforeach
+                </div>
+                @endif
                 <hr>
                 @endforeach
 
