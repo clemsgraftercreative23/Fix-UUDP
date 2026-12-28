@@ -692,8 +692,6 @@
     $('[data-toggle="tooltip"]').tooltip();   
   });
 
-  $( '.uang' ).mask('0.000.000.000.000.000', {reverse: true});
-
   $(document).on('click', '.edit', function(){
       var id = $(this).attr('id');
       console.log(id);
