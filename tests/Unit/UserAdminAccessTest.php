@@ -7,6 +7,8 @@ use App\Http\Middleware\VerifyCsrfToken;
 use App\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\PresenceVerifierInterface;
+use Mockery;
 use Tests\TestCase;
 
 class UserAdminAccessTest extends TestCase
@@ -62,5 +64,24 @@ class UserAdminAccessTest extends TestCase
 
         $this->assertCount(1, $queries);
         $this->assertSame(1, last($queries[0]['bindings']));
+    }
+
+    /** @dataProvider emailForms */
+    public function test_an_email_already_in_use_is_a_form_error($method, $uri)
+    {
+        $taken = Mockery::mock(PresenceVerifierInterface::class);
+        $taken->shouldReceive('setConnection');
+        $taken->shouldReceive('getCount')->andReturn(1);
+        $this->app['validator']->setPresenceVerifier($taken);
+        $this->actingAs((new User)->forceFill(['id' => 1, 'jabatan' => 'superadmin']));
+
+        $this->call($method, $uri, ['id' => 2, 'email' => 'used@example.invalid'])
+            ->assertStatus(302)
+            ->assertSessionHasErrors('email');
+    }
+
+    public static function emailForms()
+    {
+        return [['PUT', '/karyawan/1'], ['POST', '/update-karyawan']];
     }
 }

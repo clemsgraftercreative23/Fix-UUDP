@@ -221,6 +221,8 @@ class KaryawanController extends Controller
 
     public function update(Request $request)
     {   
+        $request->validate(['email' => 'nullable|unique:users,email,' . auth()->id()], ['email.unique' => 'This email is already used by another account.']);
+
 		$data = [
 			'username' => $request->username,
 			'name' => $request->name,
@@ -247,6 +249,8 @@ class KaryawanController extends Controller
     
     public function updateKaryawan(Request $request)
     {   
+        $request->validate(['email' => 'nullable|unique:users,email,' . (int) $request->id], ['email.unique' => 'This email is already used by another account.']);
+
         $nama_approval = DB::select( "SELECT name FROM users WHERE id=?", [$request->id_approval])['0']->name;
 
         $data = [

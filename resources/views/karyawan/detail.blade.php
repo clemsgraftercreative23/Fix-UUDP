@@ -49,6 +49,9 @@
 
                                                 </div>
                                                 <div class="post-body"> 
+                                                  @foreach ($errors->all() as $error)
+                                                      <div class="alert alert-danger">{{ $error }}</div>
+                                                  @endforeach
                                                   <form action="{!!url('update-karyawan')!!}" method="POST">
                                                     @csrf
                                                     <input type="hidden" name="id" value="{{$g->id}}">
