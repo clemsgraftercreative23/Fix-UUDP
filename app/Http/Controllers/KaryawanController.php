@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\User;
+use App\Support\JabatanClassifier;
 use Illuminate\Http\Request;
 use Validator;
 use DataTables;
@@ -290,6 +291,10 @@ class KaryawanController extends Controller
 	}
 
 	public function deleteKaryawan(Request $request) {
+        if (!JabatanClassifier::isAdmin(auth()->user()->jabatan ?? null)) {
+            abort(403);
+        }
+
         $id = $request->id_delete;
         $delete  = DB::select( "DELETE FROM users WHERE id=?", [$id]);
         return response()->json(['status' => 'success']);
