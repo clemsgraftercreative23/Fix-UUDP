@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\User;
+use App\Support\JabatanClassifier;
 use Illuminate\Http\Request;
 use Validator;
 use DataTables;
@@ -15,6 +16,11 @@ class UseraplikasiController extends Controller
     public function __construct()
     {
         $this->middleware('auth');
+        $this->middleware(function ($request, $next) {
+            abort_unless(JabatanClassifier::isAdmin(auth()->user()->jabatan ?? null), 403);
+
+            return $next($request);
+        });
     }
     
     public function index(Request $request)

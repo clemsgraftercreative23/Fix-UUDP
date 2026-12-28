@@ -18,6 +18,11 @@ class KaryawanController extends Controller
     public function __construct()
     {
         $this->middleware('auth');
+        $this->middleware(function ($request, $next) {
+            abort_unless(JabatanClassifier::isAdmin(auth()->user()->jabatan ?? null), 403);
+
+            return $next($request);
+        })->except(['profile', 'update']);
     }
 
  	public function index () {
@@ -234,7 +239,8 @@ class KaryawanController extends Controller
 			$data['status_password'] = 1;
 		}
 
-        User::whereId($request->id)->update($data);
+        // Profile page: always the logged-in user, never the id from the form.
+        User::whereId(auth()->id())->update($data);
 		return redirect()->back()->with(['success' => 'Data is successfully saved']);
 		// return response()->json(['success' => 'Data is successfully saved']);    
     }
@@ -291,10 +297,6 @@ class KaryawanController extends Controller
 	}
 
 	public function deleteKaryawan(Request $request) {
-        if (!JabatanClassifier::isAdmin(auth()->user()->jabatan ?? null)) {
-            abort(403);
-        }
-
         $id = $request->id_delete;
         $delete  = DB::select( "DELETE FROM users WHERE id=?", [$id]);
         return response()->json(['status' => 'success']);
