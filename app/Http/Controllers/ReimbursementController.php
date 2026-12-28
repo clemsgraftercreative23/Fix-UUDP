@@ -572,6 +572,12 @@ class ReimbursementController extends Controller
                         $button = '<button  class="view btn btn-danger btn-sm">TOLAK</button>';
                     } elseif ($data->status == 5) {
                         $button = '<button  class="view btn btn-success btn-sm">DICAIRKAN</button>';
+                    } elseif ($data->status == 9) {
+                        $button = '<button  class="view btn btn-danger btn-sm">REJECTED</button>';
+                    } elseif ($data->status == 10) {
+                        $button = '<button  class="view btn btn-warning btn-sm">DRAFT</button>';
+                    } elseif ($data->status == 11) {
+                        $button = '<button  class="view btn btn-success btn-sm">APPROVED FINANCE SUPERVISOR</button>';
                     }
                     $button .= '&nbsp;&nbsp;';
 
