@@ -154,8 +154,8 @@ class PencairanReimbursementController extends Controller
         $empNo = $user->idKaryawan ?? '';
         
         if($data->reimbursement_type==1) {
-            $cek  = DB::select( "SELECT total_bdc,total_cash, allowance_cash, metode_allowance, metode_cash FROM reimbursement WHERE id = '$id'");
-            $cek  = DB::select( "SELECT total_bdc,total_cash, metode_cash, metode_fleet, total_fleet FROM reimbursement WHERE id = '$id'");
+            $cek  = DB::select( "SELECT total_bdc,total_cash, allowance_cash, metode_allowance, metode_cash FROM reimbursement WHERE id = ?", [$id]);
+            $cek  = DB::select( "SELECT total_bdc,total_cash, metode_cash, metode_fleet, total_fleet FROM reimbursement WHERE id = ?", [$id]);
 
             $cekRow = $cek[0] ?? null;
             $cash = $cekRow->total_cash ?? 0;
@@ -171,8 +171,8 @@ class PencairanReimbursementController extends Controller
                 $metode_fleet = $fleetMethodRow->nama_list ?? "";
             }
 
-            $cash  = DB::select( "SELECT sum(subtotal) AS total FROM reimbursement_driver WHERE reimbursement_id = '$id' AND payment_type='Cash'")['0']->total;
-            $fleet  = DB::select( "SELECT sum(subtotal) AS total FROM reimbursement_driver WHERE reimbursement_id = '$id' AND payment_type='Fleet'")['0']->total;
+            $cash  = DB::select( "SELECT sum(subtotal) AS total FROM reimbursement_driver WHERE reimbursement_id = ? AND payment_type='Cash'", [$id])['0']->total;
+            $fleet  = DB::select( "SELECT sum(subtotal) AS total FROM reimbursement_driver WHERE reimbursement_id = ? AND payment_type='Fleet'", [$id])['0']->total;
 			
             return view('pencairan-reimbursement.detail',[
                 'data' => $data,
@@ -184,15 +184,15 @@ class PencairanReimbursementController extends Controller
                 'empNo' => $empNo,
             ]);    
         } else if($data->reimbursement_type==2) {
-            $detail  = DB::select( "SELECT * FROM reimbursement_travel WHERE reimbursement_id = '$id'");
-            $cek  = DB::select( "SELECT total_bdc,total_cash, allowance_cash, metode_allowance, metode_cash FROM reimbursement WHERE id = '$id'");
+            $detail  = DB::select( "SELECT * FROM reimbursement_travel WHERE reimbursement_id = ?", [$id]);
+            $cek  = DB::select( "SELECT total_bdc,total_cash, allowance_cash, metode_allowance, metode_cash FROM reimbursement WHERE id = ?", [$id]);
             $cekRow = $cek[0] ?? null;
             // $bdc = $cek['0']->total_bdc;
             // $cash = $cek['0']->total_cash;
             // $allowance = $cek['0']->allowance_cash;
-            $bdc  = DB::select( "SELECT SUM(amount) AS bdc FROM reimbursement_travel LEFT JOIN reimbursement_travel_details ON reimbursement_travel.id = reimbursement_travel_details.reimbursement_travel_id WHERE reimbursement_travel.reimbursement_id = '$id' AND payment_type='BDC'")['0']->bdc;
-            $cash  = DB::select( "SELECT SUM(amount) AS cash FROM reimbursement_travel LEFT JOIN reimbursement_travel_details ON reimbursement_travel.id = reimbursement_travel_details.reimbursement_travel_id WHERE reimbursement_travel.reimbursement_id = '$id' AND payment_type='Cash'")['0']->cash;
-            $allowance  = DB::select( "SELECT SUM(allowance) AS allowance FROM reimbursement_travel WHERE reimbursement_id = '$id'")['0']->allowance;
+            $bdc  = DB::select( "SELECT SUM(amount) AS bdc FROM reimbursement_travel LEFT JOIN reimbursement_travel_details ON reimbursement_travel.id = reimbursement_travel_details.reimbursement_travel_id WHERE reimbursement_travel.reimbursement_id = ? AND payment_type='BDC'", [$id])['0']->bdc;
+            $cash  = DB::select( "SELECT SUM(amount) AS cash FROM reimbursement_travel LEFT JOIN reimbursement_travel_details ON reimbursement_travel.id = reimbursement_travel_details.reimbursement_travel_id WHERE reimbursement_travel.reimbursement_id = ? AND payment_type='Cash'", [$id])['0']->cash;
+            $allowance  = DB::select( "SELECT SUM(allowance) AS allowance FROM reimbursement_travel WHERE reimbursement_id = ?", [$id])['0']->allowance;
             
 
             $metode_cash_ = $cekRow->metode_cash ?? null;
@@ -251,7 +251,7 @@ class PencairanReimbursementController extends Controller
                 $data->fill($computed);
             }
 
-            $detail  = DB::select( "SELECT * FROM reimbursement_entertaiments WHERE reimbursement_id = '$id'");
+            $detail  = DB::select( "SELECT * FROM reimbursement_entertaiments WHERE reimbursement_id = ?", [$id]);
 
             $bdc = (int) ($data->total_bdc ?? $computed['total_bdc']);
             $cash = (int) ($data->total_cash ?? $computed['total_cash']);

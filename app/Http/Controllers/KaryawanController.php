@@ -240,7 +240,7 @@ class KaryawanController extends Controller
     
     public function updateKaryawan(Request $request)
     {   
-        $nama_approval = DB::select( "SELECT name FROM users WHERE id='$request->id_approval'")['0']->name;
+        $nama_approval = DB::select( "SELECT name FROM users WHERE id=?", [$request->id_approval])['0']->name;
 
         $data = [
             'id' => $request->id,
@@ -269,7 +269,7 @@ class KaryawanController extends Controller
     }
 
     public function show($id){
-        $karyawan = DB::select( "SELECT *,users.id AS id FROM users LEFT JOIN departemen ON users.departmentId = departemen.id WHERE users.id = $id");
+        $karyawan = DB::select( "SELECT *,users.id AS id FROM users LEFT JOIN departemen ON users.departmentId = departemen.id WHERE users.id = ?", [$id]);
         $approval = DB::select( "SELECT * FROM users WHERE jabatan='Direktur Operasional'");
         $departemen = DB::select( "SELECT * FROM departemen ORDER BY nama_departemen ASC");
         
@@ -291,7 +291,7 @@ class KaryawanController extends Controller
 
 	public function deleteKaryawan(Request $request) {
         $id = $request->id_delete;
-        $delete  = DB::select( "DELETE FROM users WHERE id='$id'");
+        $delete  = DB::select( "DELETE FROM users WHERE id=?", [$id]);
         return response()->json(['status' => 'success']);
     }
 

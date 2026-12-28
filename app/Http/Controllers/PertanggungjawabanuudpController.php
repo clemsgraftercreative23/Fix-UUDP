@@ -62,7 +62,7 @@ class PertanggungjawabanuudpController extends Controller
     }
 
     public function insertPertanggungjawaban($id) {
-      	$pengajuan = DB::select( "SELECT * FROM pengajuan WHERE no_pengajuan='$id'");
+      	$pengajuan = DB::select( "SELECT * FROM pengajuan WHERE no_pengajuan=?", [$id]);
         $id_pengajuan = $pengajuan['0']->id;
         $id_user = $pengajuan['0']->id_user;
         $id_project = $pengajuan['0']->id_project;
@@ -97,11 +97,11 @@ class PertanggungjawabanuudpController extends Controller
 
     public function getPertanggungjawabanUudp(Request $request){
         $id_listpengajuan = $request->id;
-        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id='$id_listpengajuan'");
+        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id=?", [$id_listpengajuan]);
         $id_subinduk = $pengajuan['0']->id_daftar;
         $daftar_rencana = DB::select( "SELECT * FROM master_daftar_rencana WHERE id_daftar='$id_subinduk'");
         $noWithIndent = $daftar_rencana['0']->noWithIndent;
-        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id='$id_listpengajuan'");
+        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id=?", [$id_listpengajuan]);
         $id_pengajuan = $pengajuan['0']->id_pengajuan;
         $kasbank = DB::select( "SELECT * FROM kasbank");
         $departemen = DB::select( "SELECT * FROM departemen ORDER BY id DESC");
@@ -110,12 +110,12 @@ class PertanggungjawabanuudpController extends Controller
 
     public function changePertanggungjawaban(Request $request){
         $id_listpengajuan = $request->id;
-        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id='$id_listpengajuan'");
+        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id=?", [$id_listpengajuan]);
         $id_pengajuan = $pengajuan['0']->id_pengajuan;
         $id_subinduk = $pengajuan['0']->id_daftar;
         $daftar_rencana = DB::select( "SELECT * FROM master_daftar_rencana WHERE id_daftar='$id_subinduk'");
         $noWithIndent = $daftar_rencana['0']->noWithIndent;
-        $cek_pertanggungjawaban = DB::select( "SELECT * FROM pertanggungjawaban WHERE id_listpengajuan='$id_listpengajuan'");
+        $cek_pertanggungjawaban = DB::select( "SELECT * FROM pertanggungjawaban WHERE id_listpengajuan=?", [$id_listpengajuan]);
         $id_pertanggungjawaban = $cek_pertanggungjawaban['0']->id;
         $detail_pertanggungjawaban = DB::select( "SELECT * FROM detail_pertanggungjawaban WHERE id_pertanggungjawaban='$id_pertanggungjawaban'");
         $pertanggungjawaban = DB::select( "SELECT * FROM pertanggungjawaban WHERE id='$id_pertanggungjawaban'");
@@ -355,7 +355,7 @@ class PertanggungjawabanuudpController extends Controller
         $token = Api::where('id', 1)->get()->pluck('token');
         $session = Api::where('id', 1)->get()->pluck('session');
         $url = 'https://zeus.accurate.id/accurate/api/journal-voucher/save.do';
-        $api = DB::select( "SELECT nominal_realisasi as amount,amountType,subsidiaryType,detail_pertanggungjawaban.created_by AS employeeNo,nama_departemen AS departmentName,no_project AS projectNo,noWithIndent AS accountNo from detail_pertanggungjawaban LEFT JOIN departemen ON detail_pertanggungjawaban.id_departemen = departemen.id_dep LEFT JOIN pengajuan ON detail_pertanggungjawaban.id_pengajuan = pengajuan.id LEFT JOIN master_project ON pengajuan.id_project = master_project.id WHERE id_pengajuan='$request->id_pengajuan'");
+        $api = DB::select( "SELECT nominal_realisasi as amount,amountType,subsidiaryType,detail_pertanggungjawaban.created_by AS employeeNo,nama_departemen AS departmentName,no_project AS projectNo,noWithIndent AS accountNo from detail_pertanggungjawaban LEFT JOIN departemen ON detail_pertanggungjawaban.id_departemen = departemen.id_dep LEFT JOIN pengajuan ON detail_pertanggungjawaban.id_pengajuan = pengajuan.id LEFT JOIN master_project ON pengajuan.id_project = master_project.id WHERE id_pengajuan=?", [$request->id_pengajuan]);
         $tglpost = date("d/m/Y", strtotime($request->tanggal_pertanggungjawaban));
         $dataapi =  [
                       'detailJournalVoucher' => $api, 

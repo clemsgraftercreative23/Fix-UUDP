@@ -977,7 +977,7 @@ class EntertaimentReimbursementController extends Controller
             );
             
             
-            DB::select("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = '$id'");
+            DB::select("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = ?", [$id]);
             
             for ($i=0; $i < count($request->empty_zone); $i++) { 
                 $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
@@ -1020,7 +1020,7 @@ class EntertaimentReimbursementController extends Controller
                 
             }
             
-            $delete = DB::select("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = '$id' AND status=0");
+            $delete = DB::select("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = ? AND status=0", [$id]);
             
             $this->syncEntertainmentParentTotals((int) $id);
             
@@ -1098,7 +1098,7 @@ class EntertaimentReimbursementController extends Controller
     {
         DB::beginTransaction();
 
-        $cek_iduser = DB::select("SELECT id_user FROM reimbursement WHERE id='$id'")['0']->id_user;
+        $cek_iduser = DB::select("SELECT id_user FROM reimbursement WHERE id=?", [$id])['0']->id_user;
 
         if(auth()->user()->id == $cek_iduser) {
 
@@ -1133,7 +1133,7 @@ class EntertaimentReimbursementController extends Controller
                 );
                 
                 
-                DB::select("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = '$id'");
+                DB::select("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = ?", [$id]);
                 
                 for ($i=0; $i < count($request->empty_zone); $i++) { 
                     $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
@@ -1176,7 +1176,7 @@ class EntertaimentReimbursementController extends Controller
                     
                 }
                 
-                $delete = DB::select("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = '$id' AND status=0");
+                $delete = DB::select("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = ? AND status=0", [$id]);
                 
                 $this->syncEntertainmentParentTotals((int) $id);
                 
@@ -1230,7 +1230,7 @@ class EntertaimentReimbursementController extends Controller
                 );
                 
                 
-                DB::select("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = '$id'");
+                DB::select("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = ?", [$id]);
                 
                 for ($i=0; $i < count($request->empty_zone); $i++) { 
                     $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
@@ -1273,7 +1273,7 @@ class EntertaimentReimbursementController extends Controller
                     
                 }
                 
-                $delete = DB::select("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = '$id' AND status=0");
+                $delete = DB::select("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = ? AND status=0", [$id]);
                 
                 $this->syncEntertainmentParentTotals((int) $id);
                 

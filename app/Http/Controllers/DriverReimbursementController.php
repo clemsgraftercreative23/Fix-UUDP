@@ -922,8 +922,8 @@ class DriverReimbursementController extends Controller
 
     public function getReimbursement($id)
     {
-        $data = DB::select("SELECT * FROM reimbursement WHERE id='$id'");
-        $detail = DB::select("SELECT * FROM reimbursement_driver WHERE reimbursement_id='$id'");
+        $data = DB::select("SELECT * FROM reimbursement WHERE id=?", [$id]);
+        $detail = DB::select("SELECT * FROM reimbursement_driver WHERE reimbursement_id=?", [$id]);
         $department = DB::select("SELECT * FROM departemen");
 
         return view('reimbursement-driver.popup', compact('data', 'detail', 'department'));
@@ -1166,7 +1166,7 @@ class DriverReimbursementController extends Controller
                 ['status' => $data->status]
             );
 
-            DB::select("UPDATE reimbursement_driver SET status=0  WHERE reimbursement_id = '$id'");
+            DB::select("UPDATE reimbursement_driver SET status=0  WHERE reimbursement_id = ?", [$id]);
 
             for ($i = 0; $i < count($request->toll); $i++) {
                 $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
@@ -1204,7 +1204,7 @@ class DriverReimbursementController extends Controller
                 $new->save();
             }
 
-            $delete = DB::select("DELETE FROM reimbursement_driver WHERE reimbursement_id = '$id' AND status=0");
+            $delete = DB::select("DELETE FROM reimbursement_driver WHERE reimbursement_id = ? AND status=0", [$id]);
 
             $user = User::find($data->id_user);
 
@@ -1248,7 +1248,7 @@ class DriverReimbursementController extends Controller
 
         DB::beginTransaction();
       
-		$cek_iduser = DB::select("SELECT id_user FROM reimbursement WHERE id='$id'")['0']->id_user;
+		$cek_iduser = DB::select("SELECT id_user FROM reimbursement WHERE id=?", [$id])['0']->id_user;
         
 		if(auth()->user()->id == $cek_iduser) {
 
@@ -1293,7 +1293,7 @@ class DriverReimbursementController extends Controller
                   ['status' => $status]
               );
 
-              DB::select("UPDATE reimbursement_driver SET status=0  WHERE reimbursement_id = '$id'");
+              DB::select("UPDATE reimbursement_driver SET status=0  WHERE reimbursement_id = ?", [$id]);
 
               for ($i = 0; $i < count($tollRows); $i++) {
                   $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
@@ -1331,7 +1331,7 @@ class DriverReimbursementController extends Controller
                   $new->save();
               }
 
-              $delete = DB::select("DELETE FROM reimbursement_driver WHERE reimbursement_id = '$id' AND status=0");
+              $delete = DB::select("DELETE FROM reimbursement_driver WHERE reimbursement_id = ? AND status=0", [$id]);
 
               DB::commit();
 
@@ -1384,7 +1384,7 @@ class DriverReimbursementController extends Controller
                   ['status' => $data->status]
               );
 
-              DB::select("UPDATE reimbursement_driver SET status=0  WHERE reimbursement_id = '$id'");
+              DB::select("UPDATE reimbursement_driver SET status=0  WHERE reimbursement_id = ?", [$id]);
 
               for ($i = 0; $i < count($request->toll); $i++) {
                   $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
@@ -1422,7 +1422,7 @@ class DriverReimbursementController extends Controller
                   $new->save();
               }
 
-              $delete = DB::select("DELETE FROM reimbursement_driver WHERE reimbursement_id = '$id' AND status=0");
+              $delete = DB::select("DELETE FROM reimbursement_driver WHERE reimbursement_id = ? AND status=0", [$id]);
 
               DB::commit();
 
@@ -1725,7 +1725,7 @@ class DriverReimbursementController extends Controller
 
         if (isset($request->selected)) {
             
-            $selected = $request->selected;
+            $selected = implode(',', array_map('intval', explode(',', $request->selected)));
             $data  = DB::select( "SELECT * FROM reimbursement WHERE id IN ($selected)");
             $detail  = DB::select( "SELECT no_reimbursement, date, reimbursement.created_at, reimbursement.remark, SUM(toll) as toll,sum(parking) as parking,sum(gasoline) as gasoline,sum(others) as others,sum(subtotal) as subtotal, GROUP_CONCAT(DISTINCT reimbursement_driver.payment_type ORDER BY reimbursement_driver.payment_type SEPARATOR ', ') as payment_type, mengetahui_op, mengetahui_finance, mengetahui_owner, reimbursement.no_reimbursement FROM reimbursement_driver LEFT JOIN reimbursement ON reimbursement.id = reimbursement_driver.reimbursement_id WHERE reimbursement_id IN ($selected) GROUP BY reimbursement.id");
             $requestedDriverId = ($request->driver == 'null' || $request->driver == "" || $request->driver == null)

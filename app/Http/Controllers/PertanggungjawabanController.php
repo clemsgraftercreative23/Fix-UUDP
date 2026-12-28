@@ -93,7 +93,7 @@ class PertanggungjawabanController extends Controller
     }
 
     public function insertPertanggungjawaban($id) {
-      	$pengajuan = DB::select( "SELECT * FROM pengajuan WHERE no_pengajuan='$id'");
+      	$pengajuan = DB::select( "SELECT * FROM pengajuan WHERE no_pengajuan=?", [$id]);
         $id_pengajuan = $pengajuan['0']->id;
         $id_user = $pengajuan['0']->id_user;
         $id_project = $pengajuan['0']->id_project;
@@ -131,11 +131,11 @@ class PertanggungjawabanController extends Controller
 
     public function getPertanggungjawaban(Request $request){
         $id_listpengajuan = $request->id;
-        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id='$id_listpengajuan'");
+        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id=?", [$id_listpengajuan]);
         $id_subinduk = $pengajuan['0']->id_daftar;
         $daftar_rencana = DB::select( "SELECT * FROM master_daftar_rencana WHERE id_daftar='$id_subinduk'");
         $noWithIndent = $daftar_rencana['0']->noWithIndent;
-        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id='$id_listpengajuan'");
+        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id=?", [$id_listpengajuan]);
         $id_pengajuan = $pengajuan['0']->id_pengajuan;
         $id_kelompok = $pengajuan['0']->id_kelompok;
         $kasbank = DB::select( "SELECT * FROM kasbank");
@@ -159,12 +159,12 @@ class PertanggungjawabanController extends Controller
 
     public function changePertanggungjawaban(Request $request){
         $id_listpengajuan = $request->id;
-        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id='$id_listpengajuan'");
+        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id=?", [$id_listpengajuan]);
         $id_pengajuan = $pengajuan['0']->id_pengajuan;
         $id_subinduk = $pengajuan['0']->id_daftar;
         $daftar_rencana = DB::select( "SELECT * FROM master_daftar_rencana WHERE id_daftar='$id_subinduk'");
         $noWithIndent = $daftar_rencana['0']->noWithIndent;
-        $cek_pertanggungjawaban = DB::select( "SELECT * FROM pertanggungjawaban WHERE id_listpengajuan='$id_listpengajuan'");
+        $cek_pertanggungjawaban = DB::select( "SELECT * FROM pertanggungjawaban WHERE id_listpengajuan=?", [$id_listpengajuan]);
         $id_pertanggungjawaban = $cek_pertanggungjawaban['0']->id;
         $detail_pertanggungjawaban = DB::select( "SELECT * FROM detail_pertanggungjawaban WHERE id_pertanggungjawaban='$id_pertanggungjawaban'");
         $pertanggungjawaban = DB::select( "SELECT * FROM pertanggungjawaban WHERE id='$id_pertanggungjawaban'");
@@ -200,12 +200,12 @@ class PertanggungjawabanController extends Controller
 
     public function addPertanggungjawaban(Request $request){
           $id = $request->id;
-          $pengajuan = DB::select( "SELECT *FROM pengajuan WHERE id='$id'");
+          $pengajuan = DB::select( "SELECT *FROM pengajuan WHERE id=?", [$id]);
           $id_user = $pengajuan['0']->id_user;
           $user = User::findOrFail($id_user);
           $id_project = $pengajuan['0']->id_project;
           $project = Master_project::findOrFail($id_project);
-          $list_pengajuan = DB::select( "SELECT *, master_kelompok_kegiatan.nama AS nama_kelompok, master_daftar_rencana.nama AS nama_daftar FROM list_pengajuan LEFT JOIN master_kelompok_kegiatan ON list_pengajuan.id_kelompok=master_kelompok_kegiatan.id_kelompok LEFT JOIN master_daftar_rencana ON list_pengajuan.id_daftar=master_daftar_rencana.id_daftar WHERE id_pengajuan='$id'");
+          $list_pengajuan = DB::select( "SELECT *, master_kelompok_kegiatan.nama AS nama_kelompok, master_daftar_rencana.nama AS nama_daftar FROM list_pengajuan LEFT JOIN master_kelompok_kegiatan ON list_pengajuan.id_kelompok=master_kelompok_kegiatan.id_kelompok LEFT JOIN master_daftar_rencana ON list_pengajuan.id_daftar=master_daftar_rencana.id_daftar WHERE id_pengajuan=?", [$id]);
           $kasbank = DB::select( "SELECT * FROM kasbank");
           $departemen = DB::select( "SELECT * FROM departemen ORDER BY id DESC");
           return view('pertanggungjawaban/addPertanggungjawabancopy',['id'=>$id,'list_pengajuan'=>$list_pengajuan,'kasbank'=>$kasbank,'pengajuan'=>$pengajuan,'departemen'=>$departemen,'user'=>$user,'project'=>$project]);

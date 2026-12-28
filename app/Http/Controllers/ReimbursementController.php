@@ -751,7 +751,7 @@ class ReimbursementController extends Controller
     {
         $data = Reimbursement::find($id);
         
-        $cek_type  = DB::select( "SELECT reimbursement_type FROM reimbursement WHERE id='$id'")['0']->reimbursement_type;
+        $cek_type  = DB::select( "SELECT reimbursement_type FROM reimbursement WHERE id=?", [$id])['0']->reimbursement_type;
         
         if($cek_type==1) {
             $direct = "/reimbursement-driver/";
@@ -1093,7 +1093,7 @@ class ReimbursementController extends Controller
     {        
         
         $data = Reimbursement::find($id);
-        $cek_type  = DB::select( "SELECT reimbursement_type FROM reimbursement WHERE id='$id'")['0']->reimbursement_type;
+        $cek_type  = DB::select( "SELECT reimbursement_type FROM reimbursement WHERE id=?", [$id])['0']->reimbursement_type;
         
         if($cek_type==1) {
             $direct = "/reimbursement-driver/";
@@ -1342,9 +1342,9 @@ class ReimbursementController extends Controller
         $type = $request->reimbursement_type;
 
         if ($status == 'ALL') {
-            $user = DB::select("SELECT users.id, users.name FROM reimbursement LEFT JOIN users ON users.id = reimbursement.id_user WHERE reimbursement_type='$type' GROUP BY users.id");
+            $user = DB::select("SELECT users.id, users.name FROM reimbursement LEFT JOIN users ON users.id = reimbursement.id_user WHERE reimbursement_type=? GROUP BY users.id", [$type]);
         } else {
-            $user = DB::select("SELECT users.id, users.name FROM reimbursement LEFT JOIN users ON users.id = reimbursement.id_user WHERE reimbursement_type='$type' AND status='$status' GROUP BY users.id");
+            $user = DB::select("SELECT users.id, users.name FROM reimbursement LEFT JOIN users ON users.id = reimbursement.id_user WHERE reimbursement_type=? AND status=? GROUP BY users.id", [$type, $status]);
         }
 
         return json_encode($user);

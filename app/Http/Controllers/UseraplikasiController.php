@@ -33,7 +33,7 @@ class UseraplikasiController extends Controller
 
     public function edit_useraplikasi($id)
     {
-        $us = DB::select( "SELECT * FROM users WHERE id='$id'" );  
+        $us = DB::select( "SELECT * FROM users WHERE id=?", [$id] );  
         $user = DB::select( "SELECT * FROM users" );  
         $departemen = DB::select( "SELECT * FROM departemen ORDER BY nama_departemen ASC" );
         

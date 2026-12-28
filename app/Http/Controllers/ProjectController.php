@@ -241,7 +241,7 @@ class ProjectController extends Controller
 	    $kelompok = DB::select( "SELECT * FROM master_kelompok_kegiatan"); 
 	    $daftar = DB::select( "SELECT * FROM master_daftar_rencana"); 
 	    $cekBudget =  \DB::table('budgetproject')->where('id_proyek',$id)->count();
-	    $listBudget = DB::select( "SELECT * FROM budgetproject WHERE id_proyek = '$id'"); 
+	    $listBudget = DB::select( "SELECT * FROM budgetproject WHERE id_proyek = ?", [$id]); 
 	    return view('master_project/detailproject',['id'=>$id,'kelompok'=>$kelompok,'daftar'=>$daftar,'cekBudget'=>$cekBudget,'listBudget'=>$listBudget,'project'=>$project]);
 	}
 
