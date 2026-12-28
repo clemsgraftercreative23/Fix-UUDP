@@ -21,8 +21,8 @@ class SaldoharianController extends Controller
     }
 
     public function index () {
-    	$saldo = DB::select( DB::raw("SELECT * FROM saldoharian"));
-    	$bank = DB::select( DB::raw("SELECT * FROM listkasbank WHERE kode_list='11200'"));
+    	$saldo = DB::select( "SELECT * FROM saldoharian");
+    	$bank = DB::select( "SELECT * FROM listkasbank WHERE kode_list='11200'");
         return view('saldo.index',['saldo'=>$saldo,'bank'=>$bank]);
     }
 

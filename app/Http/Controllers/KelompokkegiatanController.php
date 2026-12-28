@@ -15,7 +15,7 @@ class KelompokkegiatanController extends Controller
     }
 
     public function index () {
-    	$kelompok = DB::select( DB::raw("SELECT * FROM master_kelompok_kegiatan"));
+    	$kelompok = DB::select( "SELECT * FROM master_kelompok_kegiatan");
         return view('kelompok_kegiatan.index',['kelompok'=>$kelompok]);
     }
     

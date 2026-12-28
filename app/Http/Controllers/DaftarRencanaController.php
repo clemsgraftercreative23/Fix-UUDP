@@ -15,7 +15,7 @@ class DaftarRencanaController extends Controller
     }
 
     public function index () {
-    	$rencana = DB::select( DB::raw("SELECT *,master_daftar_rencana.nama AS nama_rencana, master_kelompok_kegiatan.nama AS nama_kelompok FROM master_daftar_rencana LEFT JOIN master_kelompok_kegiatan ON master_daftar_rencana.id_kelompok = master_kelompok_kegiatan.id_kelompok"));
+    	$rencana = DB::select( "SELECT *,master_daftar_rencana.nama AS nama_rencana, master_kelompok_kegiatan.nama AS nama_kelompok FROM master_daftar_rencana LEFT JOIN master_kelompok_kegiatan ON master_daftar_rencana.id_kelompok = master_kelompok_kegiatan.id_kelompok");
         return view('rencana_kegiatan.index',['rencana'=>$rencana]);
     }
     

@@ -20,7 +20,7 @@ class KaryawanController extends Controller
     }
 
  	public function index () {
-    	$karyawan = DB::select( DB::raw("SELECT * FROM users WHERE jabatan!='superadmin'"));
+    	$karyawan = DB::select( "SELECT * FROM users WHERE jabatan!='superadmin'");
         return view('karyawan.index',['karyawan'=>$karyawan]);
     }
 
@@ -240,7 +240,7 @@ class KaryawanController extends Controller
     
     public function updateKaryawan(Request $request)
     {   
-        $nama_approval = DB::select( DB::raw("SELECT name FROM users WHERE id='$request->id_approval'"))['0']->name;
+        $nama_approval = DB::select( "SELECT name FROM users WHERE id='$request->id_approval'")['0']->name;
 
         $data = [
             'id' => $request->id,
@@ -269,16 +269,16 @@ class KaryawanController extends Controller
     }
 
     public function show($id){
-        $karyawan = DB::select( DB::raw("SELECT *,users.id AS id FROM users LEFT JOIN departemen ON users.departmentId = departemen.id WHERE users.id = $id"));
-        $approval = DB::select( DB::raw("SELECT * FROM users WHERE jabatan='Direktur Operasional'"));
-        $departemen = DB::select( DB::raw("SELECT * FROM departemen ORDER BY nama_departemen ASC"));
+        $karyawan = DB::select( "SELECT *,users.id AS id FROM users LEFT JOIN departemen ON users.departmentId = departemen.id WHERE users.id = $id");
+        $approval = DB::select( "SELECT * FROM users WHERE jabatan='Direktur Operasional'");
+        $departemen = DB::select( "SELECT * FROM departemen ORDER BY nama_departemen ASC");
         
         return view('karyawan.detail',['karyawan'=>$karyawan, 'approval' => $approval, 'departemen' => $departemen]);
     }
     public function pro(){
 
       $id_user = Auth::user()->id;
-      $karyawan = DB::select( DB::raw("SELECT * FROM users WHERE id = '$id_user'"));
+      $karyawan = DB::select( "SELECT * FROM users WHERE id = '$id_user'");
          return view('karyawan.detail',['karyawan'=>$karyawan]);
     }
 
@@ -291,7 +291,7 @@ class KaryawanController extends Controller
 
 	public function deleteKaryawan(Request $request) {
         $id = $request->id_delete;
-        $delete  = DB::select( DB::raw("DELETE FROM users WHERE id='$id'"));
+        $delete  = DB::select( "DELETE FROM users WHERE id='$id'");
         return response()->json(['status' => 'success']);
     }
 

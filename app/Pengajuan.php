@@ -20,7 +20,7 @@ class Pengajuan extends Model
     ];
 
     public function getSelisihAttribute() {
-        $selisih = DB::select(DB::raw("SELECT SUM(nominal_realisasi) as nominal FROM detail_pertanggungjawaban WHERE detail_pertanggungjawaban.id_pengajuan = ".$this->id." AND  id_pertanggungjawaban <> 0 LIMIT 1"));
+        $selisih = DB::select("SELECT SUM(nominal_realisasi) as nominal FROM detail_pertanggungjawaban WHERE detail_pertanggungjawaban.id_pengajuan = ".$this->id." AND  id_pertanggungjawaban <> 0 LIMIT 1");
         return $selisih;
     }
 

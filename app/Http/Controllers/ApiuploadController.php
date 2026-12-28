@@ -33,14 +33,14 @@ class ApiuploadController extends ApiController
       $id_max = Pertanggungjawaban::max('id');
       // $user = Auth::user()->username;
       $id_listpengajuan = $request->id;
-      $pengajuan = DB::select( DB::raw("SELECT * FROM list_pengajuan WHERE id='$id_listpengajuan'"));
+      $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id='$id_listpengajuan'");
       $id_subinduk = $pengajuan['0']->id_daftar;
-      $daftar_rencana = DB::select( DB::raw("SELECT * FROM master_daftar_rencana WHERE id_daftar='$id_subinduk'"));
+      $daftar_rencana = DB::select( "SELECT * FROM master_daftar_rencana WHERE id_daftar='$id_subinduk'");
       $noWithIndent = $daftar_rencana['0']->noWithIndent;
-      $pengajuan = DB::select( DB::raw("SELECT * FROM list_pengajuan WHERE id='$id_listpengajuan'"));
+      $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id='$id_listpengajuan'");
       $id_pengajuan = $pengajuan['0']->id_pengajuan;
       $id_kelompok = $pengajuan['0']->id_kelompok;
-      $induk = DB::select( DB::raw("SELECT * FROM master_kelompok_kegiatan WHERE id_kelompok='$id_kelompok'"));
+      $induk = DB::select( "SELECT * FROM master_kelompok_kegiatan WHERE id_kelompok='$id_kelompok'");
       $departemen = $induk['0']->nama;
 
       $images=array();

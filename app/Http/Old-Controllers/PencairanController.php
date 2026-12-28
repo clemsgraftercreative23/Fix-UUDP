@@ -259,12 +259,12 @@ class PencairanController extends Controller
 
 
       public function insertPencairan($id) {
-         $pengajuan = DB::select( DB::raw("SELECT * FROM pengajuan WHERE no_pengajuan='$id'"));
-         $departemen = DB::select( DB::raw("SELECT * FROM departemen ORDER BY id DESC"));
+         $pengajuan = DB::select( "SELECT * FROM pengajuan WHERE no_pengajuan='$id'");
+         $departemen = DB::select( "SELECT * FROM departemen ORDER BY id DESC");
          $qry = DB::table("pengajuan")->where("no_pengajuan",$id)->pluck("id");
          $id_pengajuan = $qry['0'];
-         $pencairan = DB::select( DB::raw("SELECT * FROM pencairan WHERE id_pengajuan='$id_pengajuan'"));
-         $kasbank = DB::select( DB::raw("SELECT * FROM kasbank"));
+         $pencairan = DB::select( "SELECT * FROM pencairan WHERE id_pengajuan='$id_pengajuan'");
+         $kasbank = DB::select( "SELECT * FROM kasbank");
          return view('pencairan.addPencairan',['pengajuan'=>$pengajuan,'pencairan'=>$pencairan,'kasbank' => $kasbank,'departemen'=>$departemen]);
       }
 
@@ -427,7 +427,7 @@ class PencairanController extends Controller
 
       public function getDetailPencairan(request $request) {
         $id = $request->id;
-        $pencairan = DB::select( DB::raw("SELECT * FROM detail_pencairan WHERE id_pencairan='$id'"));
+        $pencairan = DB::select( "SELECT * FROM detail_pencairan WHERE id_pencairan='$id'");
         $qry_metode = $pencairan['0']->metode;
         $qry_sumber = $pencairan['0']->sumber;
         $username = $pencairan['0']->created_by;
@@ -439,9 +439,9 @@ class PencairanController extends Controller
         $id_pengajuan = $query['0'];
         $query_proyek = DB::table("pengajuan")->where("id",$id_pengajuan)->pluck("id_project");
         $id_proyek  = $query_proyek['0'];
-        $pengajuan = DB::select( DB::raw("SELECT * FROM pengajuan WHERE id='$id_pengajuan'"));
-        $proyek = DB::select( DB::raw("SELECT * FROM master_project WHERE id='$id_proyek'"));
-        $user = DB::select( DB::raw("SELECT name FROM users WHERE username='$username'"));
+        $pengajuan = DB::select( "SELECT * FROM pengajuan WHERE id='$id_pengajuan'");
+        $proyek = DB::select( "SELECT * FROM master_project WHERE id='$id_proyek'");
+        $user = DB::select( "SELECT name FROM users WHERE username='$username'");
         $pengirim = $user['0']->name;
         return view('pencairan/detail_pencairan',['id'=>$id,'pencairan'=>$pencairan,'pengajuan'=>$pengajuan,'proyek'=>$proyek,'metode'=>$metode,'sumber'=>$sumber,'pengirim'=>$pengirim]);
       }

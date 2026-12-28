@@ -21,7 +21,7 @@ class ListkasbankController extends Controller
     }
 
     public function index () {
-    	$list = DB::select( DB::raw("SELECT * FROM kasbank LEFT JOIN listkasbank ON kasbank.kode_perkiraan = listkasbank.kode_list"));
+    	$list = DB::select( "SELECT * FROM kasbank LEFT JOIN listkasbank ON kasbank.kode_perkiraan = listkasbank.kode_list");
         return view('listkasbank.index',['list'=>$list]);
     }
     

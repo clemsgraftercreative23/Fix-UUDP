@@ -132,7 +132,7 @@ class TravelReimbursementController extends Controller
             ->make(true);
         }
         
-        $check_approval  = DB::select( DB::raw("SELECT count(id) AS id FROM users WHERE id_approval = '$id_user'"))['0']->id;
+        $check_approval  = DB::select( "SELECT count(id) AS id FROM users WHERE id_approval = '$id_user'")['0']->id;
 
         return view('reimbursement-travel.index',[
             'check_approval' => $check_approval,
@@ -296,7 +296,7 @@ class TravelReimbursementController extends Controller
     public function store(Request $request)
     {
         DB::beginTransaction();
-        $id_max  = DB::select( DB::raw("SELECT max(id) AS id FROM reimbursement"))['0']->id + 1;
+        $id_max  = DB::select( "SELECT max(id) AS id FROM reimbursement")['0']->id + 1;
         if (isset($_POST['save'])) {
             $status = 0;
             $notif = 'Reimbursement Successfully Submitted';
@@ -387,45 +387,45 @@ class TravelReimbursementController extends Controller
                 }
             }
 
-            $id_main = DB::select( DB::raw("SELECT max(id) as id_main FROM reimbursement"))['0']->id_main;
-            $id_max = DB::select( DB::raw("SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->id_max;
-            $travel_type = DB::select( DB::raw("SELECT travel_type FROM reimbursement WHERE id='$id_main'"))['0']->travel_type;
+            $id_main = DB::select( "SELECT max(id) as id_main FROM reimbursement")['0']->id_main;
+            $id_max = DB::select( "SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->id_max;
+            $travel_type = DB::select( "SELECT travel_type FROM reimbursement WHERE id='$id_main'")['0']->travel_type;
 
             if ($travel_type=='Domestic') {
-                $allowance = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
+                $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
             } else {
-                $allowance_ = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
-                $rate = DB::select( DB::raw("SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'"))['0']->rate;
+                $allowance_ = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
+                $rate = DB::select( "SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'")['0']->rate;
                 $allowance = $allowance_ * $rate; 
 
             }
 
 
-            $total_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC'"))['0']->total;
+            $total_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC'")['0']->total;
             $allowance_bdc = 0;
-            $simcard_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 8"))['0']->total;
-            $flight_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 4"))['0']->total;
-            $rentalcar_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 3"))['0']->total;
-            $hotel_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 1"))['0']->total;
-            $toll_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 5"))['0']->total;
-            $gasoline_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 7"))['0']->total;
-            $taxi_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 2"))['0']->total;
-            $train_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 6"))['0']->total;
-            $tax_bdc  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC'"))['0']->total;
-            $others_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 9"))['0']->total;
+            $simcard_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 8")['0']->total;
+            $flight_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 4")['0']->total;
+            $rentalcar_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 3")['0']->total;
+            $hotel_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 1")['0']->total;
+            $toll_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 5")['0']->total;
+            $gasoline_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 7")['0']->total;
+            $taxi_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 2")['0']->total;
+            $train_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 6")['0']->total;
+            $tax_bdc  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC'")['0']->total;
+            $others_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 9")['0']->total;
 
-            $total_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash'"))['0']->total;
+            $total_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash'")['0']->total;
             $allowance_cash = $allowance;
-            $simcard_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 8"))['0']->total;
-            $flight_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 4"))['0']->total;
-            $rentalcar_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 3"))['0']->total;
-            $hotel_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 1"))['0']->total;
-            $toll_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 5"))['0']->total;
-            $gasoline_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 7"))['0']->total;
-            $taxi_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 2"))['0']->total;
-            $train_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 6"))['0']->total;
-            $tax_cash  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash'"))['0']->total;
-            $others_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 9"))['0']->total;
+            $simcard_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 8")['0']->total;
+            $flight_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 4")['0']->total;
+            $rentalcar_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 3")['0']->total;
+            $hotel_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 1")['0']->total;
+            $toll_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 5")['0']->total;
+            $gasoline_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 7")['0']->total;
+            $taxi_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 2")['0']->total;
+            $train_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 6")['0']->total;
+            $tax_cash  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash'")['0']->total;
+            $others_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 9")['0']->total;
 
             $form_data = array(
                 'total_bdc'        =>  $total_bdc ?? 0,
@@ -475,7 +475,7 @@ class TravelReimbursementController extends Controller
                     ])->post();
                 
                 $id_approval  = $user->id_approval;
-                $approval = DB::select(DB::raw("SELECT * FROM users WHERE id='$id_approval'"));
+                $approval = DB::select("SELECT * FROM users WHERE id='$id_approval'");
 
 
                 $curl = \Curl::to('https://api.fonnte.com/send')
@@ -496,7 +496,7 @@ class TravelReimbursementController extends Controller
 
             DB::commit();
 
-            $id_travel = DB::select(DB::raw("SELECT id FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->id;
+            $id_travel = DB::select("SELECT id FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->id;
 
             if ($notif!='redirect') {
                 return redirect()->route('reimbursement-travel.index')->with(['success' => $notif]);    
@@ -591,46 +591,46 @@ class TravelReimbursementController extends Controller
                 }
             }
 
-            $id_max = DB::select( DB::raw("SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->id_max;
-            $travel_type = DB::select( DB::raw("SELECT travel_type FROM reimbursement WHERE id='$id_main'"))['0']->travel_type;
+            $id_max = DB::select( "SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->id_max;
+            $travel_type = DB::select( "SELECT travel_type FROM reimbursement WHERE id='$id_main'")['0']->travel_type;
 
             if ($travel_type=='Domestic') {
-                $allowance = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
+                $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
             } else {
-                $allowance_ = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
-                $rate = DB::select( DB::raw("SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'"))['0']->rate;
+                $allowance_ = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
+                $rate = DB::select( "SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'")['0']->rate;
                 $allowance = $allowance_ * $rate; 
 
             }
 
 
-            $total_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'"))['0']->total;
+            $total_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'")['0']->total;
             $allowance_bdc = 0;
-            $simcard_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 8"))['0']->total;
-            $flight_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 4"))['0']->total;
-            $rentalcar_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 3"))['0']->total;
-            $hotel_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 1"))['0']->total;
-            $toll_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 5"))['0']->total;
-            $gasoline_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 7"))['0']->total;
-            $taxi_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 2"))['0']->total;
-            $train_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 6"))['0']->total;
-            $tax_bdc  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'"))['0']->total;
-            $others_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 9"))['0']->total;
+            $simcard_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 8")['0']->total;
+            $flight_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 4")['0']->total;
+            $rentalcar_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 3")['0']->total;
+            $hotel_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 1")['0']->total;
+            $toll_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 5")['0']->total;
+            $gasoline_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 7")['0']->total;
+            $taxi_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 2")['0']->total;
+            $train_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 6")['0']->total;
+            $tax_bdc  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'")['0']->total;
+            $others_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 9")['0']->total;
 
-            $total_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'"))['0']->total;
+            $total_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'")['0']->total;
             $allowance_cash = $allowance;
-            $simcard_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 8"))['0']->total;
-            $flight_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 4"))['0']->total;
-            $rentalcar_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 3"))['0']->total;
-            $hotel_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 1"))['0']->total;
-            $toll_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 5"))['0']->total;
-            $gasoline_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 7"))['0']->total;
-            $taxi_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 2"))['0']->total;
-            $train_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 6"))['0']->total;
-            $tax_cash  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'"))['0']->total;
-            $others_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 9"))['0']->total;
+            $simcard_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 8")['0']->total;
+            $flight_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 4")['0']->total;
+            $rentalcar_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 3")['0']->total;
+            $hotel_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 1")['0']->total;
+            $toll_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 5")['0']->total;
+            $gasoline_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 7")['0']->total;
+            $taxi_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 2")['0']->total;
+            $train_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 6")['0']->total;
+            $tax_cash  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'")['0']->total;
+            $others_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 9")['0']->total;
 
-            $total  = DB::select( DB::raw("SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
+            $total  = DB::select( "SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
 
             $form_data = array(
                 'total_bdc'        =>  $total_bdc ?? 0,
@@ -682,7 +682,7 @@ class TravelReimbursementController extends Controller
                     ])->post();
                 
                 $id_approval  = $user->id_approval;
-                $approval = DB::select(DB::raw("SELECT * FROM users WHERE id='$id_approval'"));
+                $approval = DB::select("SELECT * FROM users WHERE id='$id_approval'");
 
 
                 $curl = \Curl::to('https://api.fonnte.com/send')
@@ -703,7 +703,7 @@ class TravelReimbursementController extends Controller
 
             DB::commit();
 
-            $id_travel = DB::select(DB::raw("SELECT id FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->id;
+            $id_travel = DB::select("SELECT id FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->id;
 
             if ($notif!='redirect') {
                 return redirect()->route('reimbursement-travel.index')->with(['success' => $notif]);    
@@ -733,7 +733,7 @@ class TravelReimbursementController extends Controller
     public function show($id)
     {
         $data = Reimbursement::find($id);
-        $cek  = DB::select( DB::raw("SELECT total_bdc,total_cash, allowance_cash, metode_allowance, metode_cash FROM reimbursement WHERE id = '$id'"));
+        $cek  = DB::select( "SELECT total_bdc,total_cash, allowance_cash, metode_allowance, metode_cash FROM reimbursement WHERE id = '$id'");
         $bdc = $cek['0']->total_bdc;
         $cash = $cek['0']->total_cash;
         $allowance = $cek['0']->allowance_cash;
@@ -743,13 +743,13 @@ class TravelReimbursementController extends Controller
         if ($metode_allowance_ == null) {
             $metode_allowance = "";
         } else {
-            $metode_allowance = DB::select( DB::raw("SELECT nama_list FROM listkasbank WHERE kode_kasbank = '$metode_allowance_'"))['0']->nama_list;  
+            $metode_allowance = DB::select( "SELECT nama_list FROM listkasbank WHERE kode_kasbank = '$metode_allowance_'")['0']->nama_list;  
         }
 
         if ($metode_cash_ == null) {
             $metode_cash = "";
         } else {
-            $metode_cash = DB::select( DB::raw("SELECT nama_list FROM listkasbank WHERE kode_kasbank = '$metode_cash_'"))['0']->nama_list;    
+            $metode_cash = DB::select( "SELECT nama_list FROM listkasbank WHERE kode_kasbank = '$metode_cash_'")['0']->nama_list;    
         }
 
         return view('reimbursement-travel.detail',[
@@ -764,7 +764,7 @@ class TravelReimbursementController extends Controller
 
     public function addItem($id_main, $id_travel)
     {
-        $data  = DB::select( DB::raw("SELECT * FROM reimbursement WHERE id='$id_main'"));
+        $data  = DB::select( "SELECT * FROM reimbursement WHERE id='$id_main'");
         $travel_type = $data['0']->travel_type;
         if ($travel_type == 'Domestic') {
             $tripTypes = TravelTripType::where('type','LOCAL')->get();  
@@ -776,13 +776,13 @@ class TravelReimbursementController extends Controller
         
         $types = TravelType::get();
         $hotelCondition = TravelHotelCondition::get();
-        $item  = DB::select( DB::raw("SELECT * FROM reimbursement_travel WHERE reimbursement_id='$id_main'"));
+        $item  = DB::select( "SELECT * FROM reimbursement_travel WHERE reimbursement_id='$id_main'");
         $id_reimb = $data['0']->id;
-        $data_travel  = DB::select( DB::raw("SELECT * FROM reimbursement_travel WHERE id='$id_travel'"));
-        $travel_trip  = DB::select( DB::raw("SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id_main'"));
+        $data_travel  = DB::select( "SELECT * FROM reimbursement_travel WHERE id='$id_travel'");
+        $travel_trip  = DB::select( "SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id_main'");
         $id_detail = $id_travel;
-        $travel_detail  = DB::select( DB::raw("SELECT * FROM reimbursement_travel_details WHERE reimbursement_travel_id='$id_detail'"));
-        $currency  = DB::select( DB::raw("SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id_reimb' "));
+        $travel_detail  = DB::select( "SELECT * FROM reimbursement_travel_details WHERE reimbursement_travel_id='$id_detail'");
+        $currency  = DB::select( "SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id_reimb' ");
 
         return view('reimbursement-travel.'.$file.'',[
             "trip_types" => $tripTypes,
@@ -800,7 +800,7 @@ class TravelReimbursementController extends Controller
 
     public function addNewItem($id_main)
     {
-        $data  = DB::select( DB::raw("SELECT * FROM reimbursement WHERE id='$id_main'"));
+        $data  = DB::select( "SELECT * FROM reimbursement WHERE id='$id_main'");
         $travel_type = $data['0']->travel_type;
         if ($travel_type == 'Domestic') {
             $tripTypes = TravelTripType::where('type','LOCAL')->get();   
@@ -813,13 +813,13 @@ class TravelReimbursementController extends Controller
         $hotelCondition = TravelHotelCondition::get();
         
         
-        $item  = DB::select( DB::raw("SELECT * FROM reimbursement_travel WHERE reimbursement_id='$id_main'"));
+        $item  = DB::select( "SELECT * FROM reimbursement_travel WHERE reimbursement_id='$id_main'");
         $id_reimb = $data['0']->id;
-        $data_travel  = DB::select( DB::raw("SELECT * FROM reimbursement_travel WHERE reimbursement_id='$id_main'"));
-        $travel_trip  = DB::select( DB::raw("SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id_main'"));
+        $data_travel  = DB::select( "SELECT * FROM reimbursement_travel WHERE reimbursement_id='$id_main'");
+        $travel_trip  = DB::select( "SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id_main'");
         $id_detail = $data_travel['0']->id;
-        $travel_detail  = DB::select( DB::raw("SELECT * FROM reimbursement_travel_details WHERE reimbursement_travel_id='$id_detail'"));
-        $currency  = DB::select( DB::raw("SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id_reimb'"));
+        $travel_detail  = DB::select( "SELECT * FROM reimbursement_travel_details WHERE reimbursement_travel_id='$id_detail'");
+        $currency  = DB::select( "SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id_reimb'");
 
         return view('reimbursement-travel.'.$file.'',[
             "trip_types" => $tripTypes,
@@ -958,14 +958,14 @@ class TravelReimbursementController extends Controller
         $types = TravelType::get();
         $hotelCondition = TravelHotelCondition::get();
         
-        $data  = DB::select( DB::raw("SELECT * FROM reimbursement WHERE id='$id'"));
-        $item  = DB::select( DB::raw("SELECT * FROM reimbursement_travel WHERE reimbursement_id='$id'"));
+        $data  = DB::select( "SELECT * FROM reimbursement WHERE id='$id'");
+        $item  = DB::select( "SELECT * FROM reimbursement_travel WHERE reimbursement_id='$id'");
         $id_reimb = $data['0']->id;
-        $data_travel  = DB::select( DB::raw("SELECT * FROM reimbursement_travel WHERE reimbursement_id='$id'"));
-        $travel_trip  = DB::select( DB::raw("SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id'"));
+        $data_travel  = DB::select( "SELECT * FROM reimbursement_travel WHERE reimbursement_id='$id'");
+        $travel_trip  = DB::select( "SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id'");
         $id_detail = $data_travel['0']->id;
-        $travel_detail  = DB::select( DB::raw("SELECT * FROM reimbursement_travel_details WHERE reimbursement_travel_id='$id_detail'"));
-        $currency  = DB::select( DB::raw("SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id_reimb'"));
+        $travel_detail  = DB::select( "SELECT * FROM reimbursement_travel_details WHERE reimbursement_travel_id='$id_detail'");
+        $currency  = DB::select( "SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id_reimb'");
         
         
         return view('reimbursement-travel.edit-inquiry',[
@@ -988,13 +988,13 @@ class TravelReimbursementController extends Controller
         $types = TravelType::get();
         $hotelCondition = TravelHotelCondition::get();
         
-        $data  = DB::select( DB::raw("SELECT * FROM reimbursement WHERE id='$id'"));
+        $data  = DB::select( "SELECT * FROM reimbursement WHERE id='$id'");
         $id_reimb = $data['0']->id;
-        $data_travel  = DB::select( DB::raw("SELECT * FROM reimbursement_travel WHERE reimbursement_id='$id'"));
-        $travel_trip  = DB::select( DB::raw("SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id'"));
+        $data_travel  = DB::select( "SELECT * FROM reimbursement_travel WHERE reimbursement_id='$id'");
+        $travel_trip  = DB::select( "SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id'");
         $id_detail = $data_travel['0']->id;
-        $travel_detail  = DB::select( DB::raw("SELECT * FROM reimbursement_travel_details WHERE reimbursement_travel_id='$id_detail'"));
-        $currency  = DB::select( DB::raw("SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id_reimb'"));
+        $travel_detail  = DB::select( "SELECT * FROM reimbursement_travel_details WHERE reimbursement_travel_id='$id_detail'");
+        $currency  = DB::select( "SELECT * FROM travel_trip_rates WHERE reimbursement_id='$id_reimb'");
         
         
         return view('reimbursement-travel.edit-overseas',[
@@ -1034,7 +1034,7 @@ class TravelReimbursementController extends Controller
         
         $count = count($request->currency_rate);
         
-        $delete  = DB::select( DB::raw("DELETE FROM travel_trip_rates WHERE reimbursement_id = '$id'"));
+        $delete  = DB::select( "DELETE FROM travel_trip_rates WHERE reimbursement_id = '$id'");
         
         for ($i=0; $i < $count; $i++) {
           $new = new TravelTripRate;
@@ -1067,14 +1067,14 @@ class TravelReimbursementController extends Controller
         
         $count_ = count($request->currency);
         
-        $id_detail  = DB::select( DB::raw("SELECT id FROM reimbursement_travel WHERE reimbursement_id = '$id'"))['0']->id;
-        DB::select( DB::raw("UPDATE reimbursement_travel_details SET status=0  WHERE reimbursement_travel_id = '$id_detail'"));
+        $id_detail  = DB::select( "SELECT id FROM reimbursement_travel WHERE reimbursement_id = '$id'")['0']->id;
+        DB::select( "UPDATE reimbursement_travel_details SET status=0  WHERE reimbursement_travel_id = '$id_detail'");
         
         for ($i=0; $i < $count_; $i++) {
           
             if(empty($request->proof[$i]) && empty($request->file[$i])) {
                 $id_detail_ = $request->id_detail[$i];
-                $evidence  = DB::select( DB::raw("SELECT evidence FROM reimbursement_travel_details WHERE id='$id_detail_'"))['0']->evidence;  
+                $evidence  = DB::select( "SELECT evidence FROM reimbursement_travel_details WHERE id='$id_detail_'")['0']->evidence;  
             } else if(empty($request->proof[$i]) && !empty($request->file[$i])) {
                 $image = $request->file[$i];
                 $evidence = rand() . '.' . $image->getClientOriginalExtension();
@@ -1101,7 +1101,7 @@ class TravelReimbursementController extends Controller
             $new->save();
         }
         
-        $delete  = DB::select( DB::raw("DELETE FROM reimbursement_travel_details WHERE reimbursement_travel_id = '$id_detail' AND status=0"));
+        $delete  = DB::select( "DELETE FROM reimbursement_travel_details WHERE reimbursement_travel_id = '$id_detail' AND status=0");
         
         $form_data = array(
             'status'        =>  0,
@@ -1111,43 +1111,43 @@ class TravelReimbursementController extends Controller
         Reimbursement::where('id', $id)->update($form_data);
 
 
-        $id_max = DB::select( DB::raw("SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id'"))['0']->id_max;
-        $travel_type = DB::select( DB::raw("SELECT travel_type FROM reimbursement WHERE id='$id'"))['0']->travel_type;
+        $id_max = DB::select( "SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id'")['0']->id_max;
+        $travel_type = DB::select( "SELECT travel_type FROM reimbursement WHERE id='$id'")['0']->travel_type;
 
         if ($travel_type=='Domestic') {
-            $allowance = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
+            $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
         } else {
-            $allowance_ = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
-            $rate = DB::select( DB::raw("SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id' AND currency='USD'"))['0']->rate;
+            $allowance_ = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
+            $rate = DB::select( "SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id' AND currency='USD'")['0']->rate;
             $allowance = $allowance_ * $rate; 
 
         }
 
-        $total_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC'"))['0']->total;
+        $total_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC'")['0']->total;
         $allowance_bdc = 0;
-        $simcard_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 8"))['0']->total;
-        $flight_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 4"))['0']->total;
-        $rentalcar_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 3"))['0']->total;
-        $hotel_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 1"))['0']->total;
-        $toll_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 5"))['0']->total;
-        $gasoline_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 7"))['0']->total;
-        $taxi_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 2"))['0']->total;
-        $train_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 6"))['0']->total;
-        $tax_bdc  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC'"))['0']->total;
-        $others_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 9"))['0']->total;
+        $simcard_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 8")['0']->total;
+        $flight_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 4")['0']->total;
+        $rentalcar_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 3")['0']->total;
+        $hotel_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 1")['0']->total;
+        $toll_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 5")['0']->total;
+        $gasoline_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 7")['0']->total;
+        $taxi_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 2")['0']->total;
+        $train_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 6")['0']->total;
+        $tax_bdc  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC'")['0']->total;
+        $others_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='BDC' AND cost_type_id = 9")['0']->total;
 
-        $total_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash'"))['0']->total;
+        $total_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash'")['0']->total;
         $allowance_cash = $allowance;
-        $simcard_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 8"))['0']->total;
-        $flight_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 4"))['0']->total;
-        $rentalcar_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 3"))['0']->total;
-        $hotel_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 1"))['0']->total;
-        $toll_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 5"))['0']->total;
-        $gasoline_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 7"))['0']->total;
-        $taxi_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 2"))['0']->total;
-        $train_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 6"))['0']->total;
-        $tax_cash  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash'"))['0']->total;
-        $others_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 9"))['0']->total;
+        $simcard_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 8")['0']->total;
+        $flight_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 4")['0']->total;
+        $rentalcar_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 3")['0']->total;
+        $hotel_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 1")['0']->total;
+        $toll_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 5")['0']->total;
+        $gasoline_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 7")['0']->total;
+        $taxi_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 2")['0']->total;
+        $train_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 6")['0']->total;
+        $tax_cash  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash'")['0']->total;
+        $others_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id' AND payment_type='Cash' AND cost_type_id = 9")['0']->total;
 
         $form_report = array(
             'total_bdc'        =>  $total_bdc ?? 0,
@@ -1201,7 +1201,7 @@ class TravelReimbursementController extends Controller
                 })->get();
 
         $id_approval  = $user->id_approval;
-        $approval = DB::select(DB::raw("SELECT * FROM users WHERE id='$id_approval'"));
+        $approval = DB::select("SELECT * FROM users WHERE id='$id_approval'");
 
 
         $curl = \Curl::to('https://api.fonnte.com/send')
@@ -1285,13 +1285,13 @@ class TravelReimbursementController extends Controller
         $count_ = count($request->currency);
        
         $id_detail = $id_travel;
-        DB::select( DB::raw("UPDATE reimbursement_travel_details SET status=0  WHERE reimbursement_travel_id = '$id_detail'"));
+        DB::select( "UPDATE reimbursement_travel_details SET status=0  WHERE reimbursement_travel_id = '$id_detail'");
         
         for ($i=0; $i < $count_; $i++) {
           
             if(empty($request->proof[$i]) && empty($request->file[$i])) {
                 $id_detail_ = $request->id_detail[$i];
-                $evidence  = DB::select( DB::raw("SELECT evidence FROM reimbursement_travel_details WHERE id='$id_detail_'"))['0']->evidence;  
+                $evidence  = DB::select( "SELECT evidence FROM reimbursement_travel_details WHERE id='$id_detail_'")['0']->evidence;  
             } else if(empty($request->proof[$i]) && !empty($request->file[$i])) {
                 $image = $request->file[$i];
                 $evidence = rand() . '.' . $image->getClientOriginalExtension();
@@ -1318,9 +1318,9 @@ class TravelReimbursementController extends Controller
             $new->save();
         }
         
-        $delete  = DB::select( DB::raw("DELETE FROM reimbursement_travel_details WHERE reimbursement_travel_id = '$id_detail' AND status=0"));
+        $delete  = DB::select( "DELETE FROM reimbursement_travel_details WHERE reimbursement_travel_id = '$id_detail' AND status=0");
 
-        $total  = DB::select( DB::raw("SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
+        $total  = DB::select( "SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
         
         $form_data = array(
             'status'        =>  $status,
@@ -1330,43 +1330,43 @@ class TravelReimbursementController extends Controller
         Reimbursement::where('id', $id_main)->update($form_data);
 
 
-        $id_max = DB::select( DB::raw("SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id_travel'"))['0']->id_max;
-        $travel_type = DB::select( DB::raw("SELECT travel_type FROM reimbursement WHERE id='$id_main'"))['0']->travel_type;
+        $id_max = DB::select( "SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id_travel'")['0']->id_max;
+        $travel_type = DB::select( "SELECT travel_type FROM reimbursement WHERE id='$id_main'")['0']->travel_type;
 
         if ($travel_type=='Domestic') {
-            $allowance = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
+            $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
         } else {
-            $allowance_ = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
-            $rate = DB::select( DB::raw("SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'"))['0']->rate;
+            $allowance_ = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
+            $rate = DB::select( "SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'")['0']->rate;
             $allowance = $allowance_ * $rate; 
 
         }
 
-        $total_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'"))['0']->total;
+        $total_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'")['0']->total;
         $allowance_bdc = 0;
-        $simcard_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 8"))['0']->total;
-        $flight_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 4"))['0']->total;
-        $rentalcar_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 3"))['0']->total;
-        $hotel_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 1"))['0']->total;
-        $toll_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 5"))['0']->total;
-        $gasoline_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 7"))['0']->total;
-        $taxi_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 2"))['0']->total;
-        $train_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 6"))['0']->total;
-        $tax_bdc  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'"))['0']->total;
-        $others_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 9"))['0']->total;
+        $simcard_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 8")['0']->total;
+        $flight_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 4")['0']->total;
+        $rentalcar_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 3")['0']->total;
+        $hotel_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 1")['0']->total;
+        $toll_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 5")['0']->total;
+        $gasoline_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 7")['0']->total;
+        $taxi_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 2")['0']->total;
+        $train_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 6")['0']->total;
+        $tax_bdc  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'")['0']->total;
+        $others_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 9")['0']->total;
 
-        $total_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'"))['0']->total;
+        $total_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'")['0']->total;
         $allowance_cash = $allowance;
-        $simcard_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 8"))['0']->total;
-        $flight_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 4"))['0']->total;
-        $rentalcar_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 3"))['0']->total;
-        $hotel_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 1"))['0']->total;
-        $toll_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 5"))['0']->total;
-        $gasoline_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 7"))['0']->total;
-        $taxi_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 2"))['0']->total;
-        $train_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 6"))['0']->total;
-        $tax_cash  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'"))['0']->total;
-        $others_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 9"))['0']->total;
+        $simcard_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 8")['0']->total;
+        $flight_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 4")['0']->total;
+        $rentalcar_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 3")['0']->total;
+        $hotel_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 1")['0']->total;
+        $toll_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 5")['0']->total;
+        $gasoline_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 7")['0']->total;
+        $taxi_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 2")['0']->total;
+        $train_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 6")['0']->total;
+        $tax_cash  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'")['0']->total;
+        $others_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 9")['0']->total;
 
         $form_report = array(
             'total_bdc'        =>  $total_bdc ?? 0,
@@ -1421,7 +1421,7 @@ class TravelReimbursementController extends Controller
                       })->get();
 
               $id_approval  = $user->id_approval;
-              $approval = DB::select(DB::raw("SELECT * FROM users WHERE id='$id_approval'"));
+              $approval = DB::select("SELECT * FROM users WHERE id='$id_approval'");
 
 
               $curl = \Curl::to('https://api.fonnte.com/send')
@@ -1497,13 +1497,13 @@ class TravelReimbursementController extends Controller
         $count_ = count($request->currency);
        
         $id_detail = $id_travel;
-        DB::select( DB::raw("UPDATE reimbursement_travel_details SET status=0  WHERE reimbursement_travel_id = '$id_detail'"));
+        DB::select( "UPDATE reimbursement_travel_details SET status=0  WHERE reimbursement_travel_id = '$id_detail'");
         
         for ($i=0; $i < $count_; $i++) {
           
             if(empty($request->proof[$i]) && empty($request->file[$i])) {
                 $id_detail_ = $request->id_detail[$i];
-                $evidence  = DB::select( DB::raw("SELECT evidence FROM reimbursement_travel_details WHERE id='$id_detail_'"))['0']->evidence;  
+                $evidence  = DB::select( "SELECT evidence FROM reimbursement_travel_details WHERE id='$id_detail_'")['0']->evidence;  
             } else if(empty($request->proof[$i]) && !empty($request->file[$i])) {
                 $image = $request->file[$i];
                 $evidence = rand() . '.' . $image->getClientOriginalExtension();
@@ -1530,9 +1530,9 @@ class TravelReimbursementController extends Controller
             $new->save();
         }
         
-        $delete  = DB::select( DB::raw("DELETE FROM reimbursement_travel_details WHERE reimbursement_travel_id = '$id_detail' AND status=0"));
+        $delete  = DB::select( "DELETE FROM reimbursement_travel_details WHERE reimbursement_travel_id = '$id_detail' AND status=0");
 
-        $total  = DB::select( DB::raw("SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
+        $total  = DB::select( "SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
         
         $form_data = array(
             'status'        =>  $status,
@@ -1542,43 +1542,43 @@ class TravelReimbursementController extends Controller
         Reimbursement::where('id', $id_main)->update($form_data);
 
 
-        $id_max = DB::select( DB::raw("SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id_travel'"))['0']->id_max;
-        $travel_type = DB::select( DB::raw("SELECT travel_type FROM reimbursement WHERE id='$id_main'"))['0']->travel_type;
+        $id_max = DB::select( "SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id_travel'")['0']->id_max;
+        $travel_type = DB::select( "SELECT travel_type FROM reimbursement WHERE id='$id_main'")['0']->travel_type;
 
         if ($travel_type=='Domestic') {
-            $allowance = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
+            $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
         } else {
-            $allowance_ = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
-            $rate = DB::select( DB::raw("SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'"))['0']->rate;
+            $allowance_ = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
+            $rate = DB::select( "SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'")['0']->rate;
             $allowance = $allowance_ * $rate; 
 
         }
 
-        $total_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'"))['0']->total;
+        $total_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'")['0']->total;
         $allowance_bdc = 0;
-        $simcard_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 8"))['0']->total;
-        $flight_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 4"))['0']->total;
-        $rentalcar_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 3"))['0']->total;
-        $hotel_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 1"))['0']->total;
-        $toll_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 5"))['0']->total;
-        $gasoline_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 7"))['0']->total;
-        $taxi_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 2"))['0']->total;
-        $train_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 6"))['0']->total;
-        $tax_bdc  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'"))['0']->total;
-        $others_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 9"))['0']->total;
+        $simcard_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 8")['0']->total;
+        $flight_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 4")['0']->total;
+        $rentalcar_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 3")['0']->total;
+        $hotel_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 1")['0']->total;
+        $toll_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 5")['0']->total;
+        $gasoline_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 7")['0']->total;
+        $taxi_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 2")['0']->total;
+        $train_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 6")['0']->total;
+        $tax_bdc  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'")['0']->total;
+        $others_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 9")['0']->total;
 
-        $total_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'"))['0']->total;
+        $total_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'")['0']->total;
         $allowance_cash = $allowance;
-        $simcard_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 8"))['0']->total;
-        $flight_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 4"))['0']->total;
-        $rentalcar_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 3"))['0']->total;
-        $hotel_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 1"))['0']->total;
-        $toll_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 5"))['0']->total;
-        $gasoline_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 7"))['0']->total;
-        $taxi_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 2"))['0']->total;
-        $train_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 6"))['0']->total;
-        $tax_cash  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'"))['0']->total;
-        $others_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 9"))['0']->total;
+        $simcard_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 8")['0']->total;
+        $flight_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 4")['0']->total;
+        $rentalcar_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 3")['0']->total;
+        $hotel_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 1")['0']->total;
+        $toll_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 5")['0']->total;
+        $gasoline_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 7")['0']->total;
+        $taxi_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 2")['0']->total;
+        $train_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 6")['0']->total;
+        $tax_cash  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'")['0']->total;
+        $others_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 9")['0']->total;
 
         $form_report = array(
             'total_bdc'        =>  $total_bdc ?? 0,
@@ -1633,7 +1633,7 @@ class TravelReimbursementController extends Controller
                       })->get();
 
               $id_approval  = $user->id_approval;
-              $approval = DB::select(DB::raw("SELECT * FROM users WHERE id='$id_approval'"));
+              $approval = DB::select("SELECT * FROM users WHERE id='$id_approval'");
 
 
               $curl = \Curl::to('https://api.fonnte.com/send')
@@ -1707,13 +1707,13 @@ class TravelReimbursementController extends Controller
         $count_ = count($request->currency);
        
         $id_detail = $id_travel;
-        DB::select( DB::raw("UPDATE reimbursement_travel_details SET status=0  WHERE reimbursement_travel_id = '$id_detail'"));
+        DB::select( "UPDATE reimbursement_travel_details SET status=0  WHERE reimbursement_travel_id = '$id_detail'");
         
         for ($i=0; $i < $count_; $i++) {
           
             if(empty($request->proof[$i]) && empty($request->file[$i])) {
                 $id_detail_ = $request->id_detail[$i];
-                $evidence  = DB::select( DB::raw("SELECT evidence FROM reimbursement_travel_details WHERE id='$id_detail_'"))['0']->evidence;  
+                $evidence  = DB::select( "SELECT evidence FROM reimbursement_travel_details WHERE id='$id_detail_'")['0']->evidence;  
             } else if(empty($request->proof[$i]) && !empty($request->file[$i])) {
                 $image = $request->file[$i];
                 $evidence = rand() . '.' . $image->getClientOriginalExtension();
@@ -1740,9 +1740,9 @@ class TravelReimbursementController extends Controller
             $new->save();
         }
         
-        $delete  = DB::select( DB::raw("DELETE FROM reimbursement_travel_details WHERE reimbursement_travel_id = '$id_detail' AND status=0"));
+        $delete  = DB::select( "DELETE FROM reimbursement_travel_details WHERE reimbursement_travel_id = '$id_detail' AND status=0");
 
-        $total  = DB::select( DB::raw("SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
+        $total  = DB::select( "SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
         
         $form_data = array(
             'status'        =>  $status,
@@ -1752,43 +1752,43 @@ class TravelReimbursementController extends Controller
         Reimbursement::where('id', $id_main)->update($form_data);
 
 
-        $id_max = DB::select( DB::raw("SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id_travel'"))['0']->id_max;
-        $travel_type = DB::select( DB::raw("SELECT travel_type FROM reimbursement WHERE id='$id_main'"))['0']->travel_type;
+        $id_max = DB::select( "SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id_travel'")['0']->id_max;
+        $travel_type = DB::select( "SELECT travel_type FROM reimbursement WHERE id='$id_main'")['0']->travel_type;
 
         if ($travel_type=='Domestic') {
-            $allowance = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
+            $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
         } else {
-            $allowance_ = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
-            $rate = DB::select( DB::raw("SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'"))['0']->rate;
+            $allowance_ = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
+            $rate = DB::select( "SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'")['0']->rate;
             $allowance = $allowance_ * $rate; 
 
         }
 
-        $total_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'"))['0']->total;
+        $total_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'")['0']->total;
         $allowance_bdc = 0;
-        $simcard_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 8"))['0']->total;
-        $flight_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 4"))['0']->total;
-        $rentalcar_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 3"))['0']->total;
-        $hotel_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 1"))['0']->total;
-        $toll_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 5"))['0']->total;
-        $gasoline_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 7"))['0']->total;
-        $taxi_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 2"))['0']->total;
-        $train_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 6"))['0']->total;
-        $tax_bdc  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'"))['0']->total;
-        $others_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 9"))['0']->total;
+        $simcard_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 8")['0']->total;
+        $flight_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 4")['0']->total;
+        $rentalcar_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 3")['0']->total;
+        $hotel_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 1")['0']->total;
+        $toll_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 5")['0']->total;
+        $gasoline_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 7")['0']->total;
+        $taxi_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 2")['0']->total;
+        $train_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 6")['0']->total;
+        $tax_bdc  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC'")['0']->total;
+        $others_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='BDC' AND cost_type_id = 9")['0']->total;
 
-        $total_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'"))['0']->total;
+        $total_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'")['0']->total;
         $allowance_cash = $allowance;
-        $simcard_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 8"))['0']->total;
-        $flight_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 4"))['0']->total;
-        $rentalcar_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 3"))['0']->total;
-        $hotel_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 1"))['0']->total;
-        $toll_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 5"))['0']->total;
-        $gasoline_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 7"))['0']->total;
-        $taxi_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 2"))['0']->total;
-        $train_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 6"))['0']->total;
-        $tax_cash  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'"))['0']->total;
-        $others_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 9"))['0']->total;
+        $simcard_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 8")['0']->total;
+        $flight_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 4")['0']->total;
+        $rentalcar_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 3")['0']->total;
+        $hotel_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 1")['0']->total;
+        $toll_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 5")['0']->total;
+        $gasoline_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 7")['0']->total;
+        $taxi_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 2")['0']->total;
+        $train_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 6")['0']->total;
+        $tax_cash  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash'")['0']->total;
+        $others_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_main' AND payment_type='Cash' AND cost_type_id = 9")['0']->total;
 
         $form_report = array(
             'total_bdc'        =>  $total_bdc ?? 0,
@@ -1842,7 +1842,7 @@ class TravelReimbursementController extends Controller
             ])
             ->post();
 
-            $hr_ga = DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Finance'"));
+            $hr_ga = DB::select("SELECT * FROM users WHERE jabatan='Finance'");
 
             foreach($hr_ga as $hr) {
 
@@ -1885,7 +1885,7 @@ class TravelReimbursementController extends Controller
             ])
             ->post();
 
-            $finance = DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Owner'"));
+            $finance = DB::select("SELECT * FROM users WHERE jabatan='Owner'");
 
             foreach($finance as $fn) {
 
@@ -1928,7 +1928,7 @@ class TravelReimbursementController extends Controller
             ])
             ->post();
 
-            $finance = DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Owner'"));
+            $finance = DB::select("SELECT * FROM users WHERE jabatan='Owner'");
 
             foreach($finance as $fn) {
 
@@ -2023,7 +2023,7 @@ class TravelReimbursementController extends Controller
 
             $data = Reimbursement::select('*', 'reimbursement.date AS tgl')->orderBy('reimbursement.no_reimbursement','desc');
             $id_user = $_GET['driver'];
-            $head_dept = DB::select( DB::raw("SELECT nama_approval FROM users WHERE id = '$id_user'"))['0']->nama_approval;
+            $head_dept = DB::select( "SELECT nama_approval FROM users WHERE id = '$id_user'")['0']->nama_approval;
             $bdc = Reimbursement::selectRaw('SUM(total_bdc) as total');
             $allowance_bdc = Reimbursement::selectRaw('SUM(allowance_bdc) as total'); 
             $simcard_bdc = Reimbursement::selectRaw('SUM(simcard_bdc) as total'); 
@@ -2235,25 +2235,25 @@ class TravelReimbursementController extends Controller
     
     public function getCurrency($id, $cur)
     {
-        $data  = DB::select( DB::raw("SELECT rate FROM travel_trip_rates WHERE currency='$cur' AND reimbursement_id='$id'"))['0']->rate;
+        $data  = DB::select( "SELECT rate FROM travel_trip_rates WHERE currency='$cur' AND reimbursement_id='$id'")['0']->rate;
         return response()->json(['data' => $data]);
     }
     
     public function getTripType($id)
     {
-        $data  = DB::select( DB::raw("SELECT allowance FROM travel_trip_types WHERE id='$id'"))['0']->allowance;
+        $data  = DB::select( "SELECT allowance FROM travel_trip_types WHERE id='$id'")['0']->allowance;
         return response()->json(['data' => $data]);
     }
     
     public function getTripTypeOverseas($id)
     {
-        $data  = DB::select( DB::raw("SELECT rate FROM travel_trip_types WHERE id='$id'"))['0']->rate;
+        $data  = DB::select( "SELECT rate FROM travel_trip_types WHERE id='$id'")['0']->rate;
         return response()->json(['data' => $data]);
     }
     
     public function getTravelTripRates($id)
     {
-        $data  = DB::select( DB::raw("SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id' AND currency='USD'"))['0']->rate;
+        $data  = DB::select( "SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id' AND currency='USD'")['0']->rate;
         return response()->json(['data' => $data]);
     }
 
@@ -2305,7 +2305,7 @@ class TravelReimbursementController extends Controller
                     ])
                     ->post();
 
-                    $hr_ga = DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Finance'"));
+                    $hr_ga = DB::select("SELECT * FROM users WHERE jabatan='Finance'");
 
                     foreach($hr_ga as $hr) {
 
@@ -2348,7 +2348,7 @@ class TravelReimbursementController extends Controller
                     ])
                     ->post();
 
-                    $finance = DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Owner'"));
+                    $finance = DB::select("SELECT * FROM users WHERE jabatan='Owner'");
 
                     foreach($finance as $fn) {
 
@@ -2392,7 +2392,7 @@ class TravelReimbursementController extends Controller
                     ])
                     ->post();
 
-                    $finance = DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Owner'"));
+                    $finance = DB::select("SELECT * FROM users WHERE jabatan='Owner'");
 
                     foreach($finance as $fn) {
 
@@ -2425,7 +2425,7 @@ class TravelReimbursementController extends Controller
     public function storeItem(Request $request)
     {
         DB::beginTransaction();
-        $id_max  = DB::select( DB::raw("SELECT max(id) AS id FROM reimbursement"))['0']->id + 1;
+        $id_max  = DB::select( "SELECT max(id) AS id FROM reimbursement")['0']->id + 1;
         if (isset($_POST['save'])) {
             $status = 0;
             $notif = 'Reimbursement Successfully Submitted';
@@ -2497,45 +2497,45 @@ class TravelReimbursementController extends Controller
                 }
             }
 
-            $id_main = DB::select( DB::raw("SELECT max(id) as id_main FROM reimbursement"))['0']->id_main;
-            $id_max = DB::select( DB::raw("SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->id_max;
-            $travel_type = DB::select( DB::raw("SELECT travel_type FROM reimbursement WHERE id='$id_main'"))['0']->travel_type;
+            $id_main = DB::select( "SELECT max(id) as id_main FROM reimbursement")['0']->id_main;
+            $id_max = DB::select( "SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->id_max;
+            $travel_type = DB::select( "SELECT travel_type FROM reimbursement WHERE id='$id_main'")['0']->travel_type;
 
             if ($travel_type=='Domestic') {
-                $allowance = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
+                $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
             } else {
-                $allowance_ = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
-                $rate = DB::select( DB::raw("SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'"))['0']->rate;
+                $allowance_ = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->total;
+                $rate = DB::select( "SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'")['0']->rate;
                 $allowance = $allowance_ * $rate; 
 
             }
 
 
-            $total_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC'"))['0']->total;
+            $total_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC'")['0']->total;
             $allowance_bdc = 0;
-            $simcard_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 8"))['0']->total;
-            $flight_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 4"))['0']->total;
-            $rentalcar_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 3"))['0']->total;
-            $hotel_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 1"))['0']->total;
-            $toll_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 5"))['0']->total;
-            $gasoline_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 7"))['0']->total;
-            $taxi_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 2"))['0']->total;
-            $train_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 6"))['0']->total;
-            $tax_bdc  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC'"))['0']->total;
-            $others_bdc  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 9"))['0']->total;
+            $simcard_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 8")['0']->total;
+            $flight_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 4")['0']->total;
+            $rentalcar_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 3")['0']->total;
+            $hotel_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 1")['0']->total;
+            $toll_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 5")['0']->total;
+            $gasoline_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 7")['0']->total;
+            $taxi_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 2")['0']->total;
+            $train_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 6")['0']->total;
+            $tax_bdc  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC'")['0']->total;
+            $others_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='BDC' AND cost_type_id = 9")['0']->total;
 
-            $total_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash'"))['0']->total;
+            $total_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash'")['0']->total;
             $allowance_cash = $allowance;
-            $simcard_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 8"))['0']->total;
-            $flight_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 4"))['0']->total;
-            $rentalcar_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 3"))['0']->total;
-            $hotel_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 1"))['0']->total;
-            $toll_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 5"))['0']->total;
-            $gasoline_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 7"))['0']->total;
-            $taxi_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 2"))['0']->total;
-            $train_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 6"))['0']->total;
-            $tax_cash  = DB::select( DB::raw("SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash'"))['0']->total;
-            $others_cash  = DB::select( DB::raw("SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 9"))['0']->total;
+            $simcard_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 8")['0']->total;
+            $flight_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 4")['0']->total;
+            $rentalcar_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 3")['0']->total;
+            $hotel_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 1")['0']->total;
+            $toll_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 5")['0']->total;
+            $gasoline_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 7")['0']->total;
+            $taxi_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 2")['0']->total;
+            $train_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 6")['0']->total;
+            $tax_cash  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash'")['0']->total;
+            $others_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id='$id_max' AND payment_type='Cash' AND cost_type_id = 9")['0']->total;
 
             $form_data = array(
                 'total_bdc'        =>  $total_bdc ?? 0,
@@ -2585,7 +2585,7 @@ class TravelReimbursementController extends Controller
                     ])->post();
                 
                 $id_approval  = $user->id_approval;
-                $approval = DB::select(DB::raw("SELECT * FROM users WHERE id='$id_approval'"));
+                $approval = DB::select("SELECT * FROM users WHERE id='$id_approval'");
 
 
                 $curl = \Curl::to('https://api.fonnte.com/send')
@@ -2606,7 +2606,7 @@ class TravelReimbursementController extends Controller
 
             DB::commit();
 
-            $id_travel = DB::select(DB::raw("SELECT id FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->id;
+            $id_travel = DB::select("SELECT id FROM reimbursement_travel WHERE reimbursement_id='$id_main'")['0']->id;
 
             if ($notif!='redirect') {
                 return redirect()->route('reimbursement-travel.index')->with(['success' => $notif]);    

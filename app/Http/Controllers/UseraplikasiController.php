@@ -19,23 +19,23 @@ class UseraplikasiController extends Controller
     
     public function index(Request $request)
     {
-        $user = DB::select( DB::raw("SELECT *, users.id FROM users LEFT JOIN departemen ON users.departmentId = departemen.id WHERE jabatan='superadmin' OR jabatan='Owner' OR jabatan='Finance' OR jabatan='Finance Supervisor' OR jabatan='Direktur Operasional'  OR jabatan='Direktur Utama'" ));  
+        $user = DB::select( "SELECT *, users.id FROM users LEFT JOIN departemen ON users.departmentId = departemen.id WHERE jabatan='superadmin' OR jabatan='Owner' OR jabatan='Finance' OR jabatan='Finance Supervisor' OR jabatan='Direktur Operasional'  OR jabatan='Direktur Utama'" );  
         return view('user/index',['user'=>$user]);
     }
 
     public function add_user()
     {
-         $user = DB::select( DB::raw("SELECT * FROM users" ));
-         $departemen = DB::select( DB::raw("SELECT * FROM departemen ORDER BY nama_departemen ASC" ));
+         $user = DB::select( "SELECT * FROM users" );
+         $departemen = DB::select( "SELECT * FROM departemen ORDER BY nama_departemen ASC" );
          
         return view('user/add_user',['user'=>$user, 'departemen' => $departemen]);
     }
 
     public function edit_useraplikasi($id)
     {
-        $us = DB::select( DB::raw("SELECT * FROM users WHERE id='$id'" ));  
-        $user = DB::select( DB::raw("SELECT * FROM users" ));  
-        $departemen = DB::select( DB::raw("SELECT * FROM departemen ORDER BY nama_departemen ASC" ));
+        $us = DB::select( "SELECT * FROM users WHERE id='$id'" );  
+        $user = DB::select( "SELECT * FROM users" );  
+        $departemen = DB::select( "SELECT * FROM departemen ORDER BY nama_departemen ASC" );
         
         return view('user/edit_user',['user'=>$user, 'us'=>$us, 'departemen' => $departemen]);
     }
