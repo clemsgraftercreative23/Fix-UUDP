@@ -80,7 +80,7 @@ class PertanggungjawabanuudpController extends Controller
         if ($cek_view==0) {
             return view('pertanggungjawaban.addPertanggungjawaban',['pengajuan'=>$pengajuan,'data'=>$pengajuandt,'list_pengajuan'=>$list_pengajuan,'departemen'=>$departemen,'kasbank'=>$kasbank,'count_status'=>$count_status,'dana_dilaporkan'=>$dana_dilaporkan,'id_pengajuan'=>$id_pengajuan,'username'=>$username,'no_project'=>$no_project]);
         } else {
-            $pj = DB::select( "SELECT *,nominal_realisasi,images,nama_departemen,deskripsi FROM list_pengajuan LEFT JOIN detail_pertanggungjawaban ON list_pengajuan.id = detail_pertanggungjawaban.id_listpengajuan LEFT JOIN pertanggungjawaban ON list_pengajuan.id=pertanggungjawaban.id_listpengajuan  LEFT JOIN departemen ON detail_pertanggungjawaban.id_departemen=departemen.id_dep WHERE detail_pertanggungjawaban.id_pengajuan='$id_pengajuan' ORDER BY list_pengajuan.id ASC");
+            $pj = DB::select( "SELECT *,nominal_realisasi,images,departemen.nama_departemen,deskripsi FROM list_pengajuan LEFT JOIN detail_pertanggungjawaban ON list_pengajuan.id = detail_pertanggungjawaban.id_listpengajuan LEFT JOIN pertanggungjawaban ON list_pengajuan.id=pertanggungjawaban.id_listpengajuan  LEFT JOIN departemen ON detail_pertanggungjawaban.id_departemen=departemen.id_dep WHERE detail_pertanggungjawaban.id_pengajuan='$id_pengajuan' ORDER BY list_pengajuan.id ASC");
             $finish = DB::select( "SELECT * FROM finish_pertanggungjawaban LEFT JOIN kasbank ON finish_pertanggungjawaban.metode=kasbank.kode_perkiraan LEFT JOIN listkasbank ON finish_pertanggungjawaban.sumber=listkasbank.kode_kasbank WHERE id_pengajuan='$id_pengajuan'");
             return view('pertanggungjawaban.finishPertanggungjawaban',[
                 'pengajuan'=>$pengajuan,
@@ -128,7 +128,7 @@ class PertanggungjawabanuudpController extends Controller
 
         if($request->ajax())
         {
-            $data = DB::table('detail_pertanggungjawaban')->select('detail_pertanggungjawaban.*','nama_departemen')->join('departemen','detail_pertanggungjawaban.id_departemen','departemen.id_dep')->where('id_pertanggungjawaban',$id)->orderBy('detail_pertanggungjawaban.id','asc')->get();
+            $data = DB::table('detail_pertanggungjawaban')->select('detail_pertanggungjawaban.*','departemen.nama_departemen')->join('departemen','detail_pertanggungjawaban.id_departemen','departemen.id_dep')->where('id_pertanggungjawaban',$id)->orderBy('detail_pertanggungjawaban.id','asc')->get();
             echo json_encode($data);
         }
     }
@@ -355,7 +355,7 @@ class PertanggungjawabanuudpController extends Controller
         $token = Api::where('id', 1)->get()->pluck('token');
         $session = Api::where('id', 1)->get()->pluck('session');
         $url = 'https://zeus.accurate.id/accurate/api/journal-voucher/save.do';
-        $api = DB::select( "SELECT nominal_realisasi as amount,amountType,subsidiaryType,detail_pertanggungjawaban.created_by AS employeeNo,nama_departemen AS departmentName,no_project AS projectNo,noWithIndent AS accountNo from detail_pertanggungjawaban LEFT JOIN departemen ON detail_pertanggungjawaban.id_departemen = departemen.id_dep LEFT JOIN pengajuan ON detail_pertanggungjawaban.id_pengajuan = pengajuan.id LEFT JOIN master_project ON pengajuan.id_project = master_project.id WHERE id_pengajuan=?", [$request->id_pengajuan]);
+        $api = DB::select( "SELECT nominal_realisasi as amount,amountType,subsidiaryType,detail_pertanggungjawaban.created_by AS employeeNo,departemen.nama_departemen AS departmentName,no_project AS projectNo,noWithIndent AS accountNo from detail_pertanggungjawaban LEFT JOIN departemen ON detail_pertanggungjawaban.id_departemen = departemen.id_dep LEFT JOIN pengajuan ON detail_pertanggungjawaban.id_pengajuan = pengajuan.id LEFT JOIN master_project ON pengajuan.id_project = master_project.id WHERE id_pengajuan=?", [$request->id_pengajuan]);
         $tglpost = date("d/m/Y", strtotime($request->tanggal_pertanggungjawaban));
         $dataapi =  [
                       'detailJournalVoucher' => $api, 

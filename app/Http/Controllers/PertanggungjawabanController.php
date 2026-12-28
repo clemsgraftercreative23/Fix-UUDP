@@ -192,7 +192,7 @@ class PertanggungjawabanController extends Controller
 
         if($request->ajax())
         {
-            $data = DB::table('detail_pertanggungjawaban')->select('detail_pertanggungjawaban.*','nama_departemen')->join('departemen','detail_pertanggungjawaban.id_departemen','departemen.id_dep')->where('id_pertanggungjawaban',$id)->orderBy('detail_pertanggungjawaban.id','asc')->get();
+            $data = DB::table('detail_pertanggungjawaban')->select('detail_pertanggungjawaban.*','departemen.nama_departemen')->join('departemen','detail_pertanggungjawaban.id_departemen','departemen.id_dep')->where('id_pertanggungjawaban',$id)->orderBy('detail_pertanggungjawaban.id','asc')->get();
             echo json_encode($data);
         }
     }
