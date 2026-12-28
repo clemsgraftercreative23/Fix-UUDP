@@ -20,7 +20,7 @@ class KaryawanController extends Controller
     }
 
  	public function index () {
-    	$karyawan = DB::select( DB::raw("SELECT * FROM users WHERE jabatan='karyawan'"));
+    	$karyawan = DB::select( "SELECT * FROM users WHERE jabatan='karyawan'");
         return view('karyawan.index',['karyawan'=>$karyawan]);
     }
 
@@ -133,7 +133,7 @@ class KaryawanController extends Controller
     }
 
     public function show($id){
-      $karyawan = DB::select( DB::raw("SELECT * FROM users WHERE id = $id"));
+      $karyawan = DB::select( "SELECT * FROM users WHERE id = $id");
          return view('karyawan.detail',['karyawan'=>$karyawan]);
     }
 

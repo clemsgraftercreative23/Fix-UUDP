@@ -16,7 +16,7 @@ class DepartemenController extends Controller
     }
 
     public function index () {
-    	$departemen = DB::select( DB::raw("SELECT * FROM departemen"));
+    	$departemen = DB::select( "SELECT * FROM departemen");
         return view('departemen.index',['departemen'=>$departemen]);
     }
     

@@ -24,10 +24,10 @@ class ProjectController extends Controller
     
     public function index()
     {
-		$project = DB::select( DB::raw("SELECT master_project.*,COALESCE(sum(budgetproject.limit),0) as total  FROM 
+		$project = DB::select( "SELECT master_project.*,COALESCE(sum(budgetproject.limit),0) as total  FROM 
 							master_project LEFT JOIN budgetproject ON master_project.id=budgetproject.id_proyek group by   
 							master_project.id"
-					)); 		
+					); 		
         return view('master_project.index',['project'=>$project]);
     }
 
@@ -238,10 +238,10 @@ class ProjectController extends Controller
     public function getProject(Request $request){
 	    $id = $request->id;
 	    $project = Master_project::find($id);
-	    $kelompok = DB::select( DB::raw("SELECT * FROM master_kelompok_kegiatan")); 
-	    $daftar = DB::select( DB::raw("SELECT * FROM master_daftar_rencana")); 
+	    $kelompok = DB::select( "SELECT * FROM master_kelompok_kegiatan"); 
+	    $daftar = DB::select( "SELECT * FROM master_daftar_rencana"); 
 	    $cekBudget =  \DB::table('budgetproject')->where('id_proyek',$id)->count();
-	    $listBudget = DB::select( DB::raw("SELECT * FROM budgetproject WHERE id_proyek = '$id'")); 
+	    $listBudget = DB::select( "SELECT * FROM budgetproject WHERE id_proyek = ?", [$id]); 
 	    return view('master_project/detailproject',['id'=>$id,'kelompok'=>$kelompok,'daftar'=>$daftar,'cekBudget'=>$cekBudget,'listBudget'=>$listBudget,'project'=>$project]);
 	}
 

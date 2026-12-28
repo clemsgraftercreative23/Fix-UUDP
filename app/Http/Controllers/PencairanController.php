@@ -297,7 +297,7 @@ class PencairanController extends Controller
              abort(404, 'Pengajuan tidak ditemukan.');
          }
 
-         $departemen = DB::select(DB::raw("SELECT * FROM departemen ORDER BY id DESC"));
+         $departemen = DB::select("SELECT * FROM departemen ORDER BY id DESC");
          $karyawan = $data->id_user
              ? User::where('id', $data->id_user)->first()
              : null;
@@ -309,7 +309,7 @@ class PencairanController extends Controller
              . "FROM pencairan WHERE pencairan.id_pengajuan = ?",
              [$id_pengajuan]
          );
-         $kasbank = DB::select(DB::raw("SELECT * FROM kasbank"));
+         $kasbank = DB::select("SELECT * FROM kasbank");
          return view('pencairan.addPencairan', ['pengajuan' => $pengajuan, 'karyawan' => $karyawan, 'pencairan' => $pencairan, 'kasbank' => $kasbank, 'departemen' => $departemen]);
       }
 

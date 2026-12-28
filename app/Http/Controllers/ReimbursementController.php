@@ -572,6 +572,12 @@ class ReimbursementController extends Controller
                         $button = '<button  class="view btn btn-danger btn-sm">TOLAK</button>';
                     } elseif ($data->status == 5) {
                         $button = '<button  class="view btn btn-success btn-sm">DICAIRKAN</button>';
+                    } elseif ($data->status == 9) {
+                        $button = '<button  class="view btn btn-danger btn-sm">REJECTED</button>';
+                    } elseif ($data->status == 10) {
+                        $button = '<button  class="view btn btn-warning btn-sm">DRAFT</button>';
+                    } elseif ($data->status == 11) {
+                        $button = '<button  class="view btn btn-success btn-sm">APPROVED FINANCE SUPERVISOR</button>';
                     }
                     $button .= '&nbsp;&nbsp;';
 
@@ -751,7 +757,7 @@ class ReimbursementController extends Controller
     {
         $data = Reimbursement::find($id);
         
-        $cek_type  = DB::select( DB::raw("SELECT reimbursement_type FROM reimbursement WHERE id='$id'"))['0']->reimbursement_type;
+        $cek_type  = DB::select( "SELECT reimbursement_type FROM reimbursement WHERE id=?", [$id])['0']->reimbursement_type;
         
         if($cek_type==1) {
             $direct = "/reimbursement-driver/";
@@ -821,7 +827,7 @@ class ReimbursementController extends Controller
                 ])
                 ->post();
 
-            $hr_ga = DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Finance'"));
+            $hr_ga = DB::select("SELECT * FROM users WHERE jabatan='Finance'");
 
             foreach($hr_ga as $row) {
 
@@ -880,8 +886,8 @@ class ReimbursementController extends Controller
                     ->post();
 
                 $nextApprovers = in_array((int) $cek_type, [2, 3], true)
-                    ? DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Finance Supervisor'"))
-                    : DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Owner'"));
+                    ? DB::select("SELECT * FROM users WHERE jabatan='Finance Supervisor'")
+                    : DB::select("SELECT * FROM users WHERE jabatan='Owner'");
 
                 foreach ($nextApprovers as $row) {
                     if (empty($row->phoneNumber)) {
@@ -991,7 +997,7 @@ class ReimbursementController extends Controller
                     ->post();
             }
 
-            $finance = DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Owner'"));
+            $finance = DB::select("SELECT * FROM users WHERE jabatan='Owner'");
             foreach ($finance as $row) {
                 if (empty($row->phoneNumber)) {
                     continue;
@@ -1044,7 +1050,7 @@ class ReimbursementController extends Controller
                     ->post();
             }
 
-            $finance = DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Owner'"));
+            $finance = DB::select("SELECT * FROM users WHERE jabatan='Owner'");
             foreach ($finance as $row) {
                 if (empty($row->phoneNumber)) {
                     continue;
@@ -1093,7 +1099,7 @@ class ReimbursementController extends Controller
     {        
         
         $data = Reimbursement::find($id);
-        $cek_type  = DB::select( DB::raw("SELECT reimbursement_type FROM reimbursement WHERE id='$id'"))['0']->reimbursement_type;
+        $cek_type  = DB::select( "SELECT reimbursement_type FROM reimbursement WHERE id=?", [$id])['0']->reimbursement_type;
         
         if($cek_type==1) {
             $direct = "/reimbursement-driver/";
@@ -1342,9 +1348,9 @@ class ReimbursementController extends Controller
         $type = $request->reimbursement_type;
 
         if ($status == 'ALL') {
-            $user = DB::select(DB::raw("SELECT users.id, users.name FROM reimbursement LEFT JOIN users ON users.id = reimbursement.id_user WHERE reimbursement_type='$type' GROUP BY users.id"));
+            $user = DB::select("SELECT users.id, users.name FROM reimbursement LEFT JOIN users ON users.id = reimbursement.id_user WHERE reimbursement_type=? GROUP BY users.id", [$type]);
         } else {
-            $user = DB::select(DB::raw("SELECT users.id, users.name FROM reimbursement LEFT JOIN users ON users.id = reimbursement.id_user WHERE reimbursement_type='$type' AND status='$status' GROUP BY users.id"));
+            $user = DB::select("SELECT users.id, users.name FROM reimbursement LEFT JOIN users ON users.id = reimbursement.id_user WHERE reimbursement_type=? AND status=? GROUP BY users.id", [$type, $status]);
         }
 
         return json_encode($user);

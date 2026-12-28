@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\User;
+use App\Support\JabatanClassifier;
 use Illuminate\Http\Request;
 use Validator;
 use DataTables;
@@ -17,10 +18,15 @@ class KaryawanController extends Controller
     public function __construct()
     {
         $this->middleware('auth');
+        $this->middleware(function ($request, $next) {
+            abort_unless(JabatanClassifier::isAdmin(auth()->user()->jabatan ?? null), 403);
+
+            return $next($request);
+        })->except(['profile', 'update']);
     }
 
  	public function index () {
-    	$karyawan = DB::select( DB::raw("SELECT * FROM users WHERE jabatan!='superadmin'"));
+    	$karyawan = DB::select( "SELECT * FROM users WHERE jabatan!='superadmin'");
         return view('karyawan.index',['karyawan'=>$karyawan]);
     }
 
@@ -215,6 +221,8 @@ class KaryawanController extends Controller
 
     public function update(Request $request)
     {   
+        $request->validate(['email' => 'nullable|unique:users,email,' . auth()->id()], ['email.unique' => 'This email is already used by another account.']);
+
 		$data = [
 			'username' => $request->username,
 			'name' => $request->name,
@@ -233,14 +241,17 @@ class KaryawanController extends Controller
 			$data['status_password'] = 1;
 		}
 
-        User::whereId($request->id)->update($data);
+        // Profile page: always the logged-in user, never the id from the form.
+        User::whereId(auth()->id())->update($data);
 		return redirect()->back()->with(['success' => 'Data is successfully saved']);
 		// return response()->json(['success' => 'Data is successfully saved']);    
     }
     
     public function updateKaryawan(Request $request)
     {   
-        $nama_approval = DB::select( DB::raw("SELECT name FROM users WHERE id='$request->id_approval'"))['0']->name;
+        $request->validate(['email' => 'nullable|unique:users,email,' . (int) $request->id], ['email.unique' => 'This email is already used by another account.']);
+
+        $nama_approval = DB::select( "SELECT name FROM users WHERE id=?", [$request->id_approval])['0']->name;
 
         $data = [
             'id' => $request->id,
@@ -269,16 +280,16 @@ class KaryawanController extends Controller
     }
 
     public function show($id){
-        $karyawan = DB::select( DB::raw("SELECT *,users.id AS id FROM users LEFT JOIN departemen ON users.departmentId = departemen.id WHERE users.id = $id"));
-        $approval = DB::select( DB::raw("SELECT * FROM users WHERE jabatan='Direktur Operasional'"));
-        $departemen = DB::select( DB::raw("SELECT * FROM departemen ORDER BY nama_departemen ASC"));
+        $karyawan = DB::select( "SELECT *,users.id AS id FROM users LEFT JOIN departemen ON users.departmentId = departemen.id WHERE users.id = ?", [$id]);
+        $approval = DB::select( "SELECT * FROM users WHERE jabatan='Direktur Operasional'");
+        $departemen = DB::select( "SELECT * FROM departemen ORDER BY nama_departemen ASC");
         
         return view('karyawan.detail',['karyawan'=>$karyawan, 'approval' => $approval, 'departemen' => $departemen]);
     }
     public function pro(){
 
       $id_user = Auth::user()->id;
-      $karyawan = DB::select( DB::raw("SELECT * FROM users WHERE id = '$id_user'"));
+      $karyawan = DB::select( "SELECT * FROM users WHERE id = '$id_user'");
          return view('karyawan.detail',['karyawan'=>$karyawan]);
     }
 
@@ -291,7 +302,7 @@ class KaryawanController extends Controller
 
 	public function deleteKaryawan(Request $request) {
         $id = $request->id_delete;
-        $delete  = DB::select( DB::raw("DELETE FROM users WHERE id='$id'"));
+        $delete  = DB::select( "DELETE FROM users WHERE id=?", [$id]);
         return response()->json(['status' => 'success']);
     }
 

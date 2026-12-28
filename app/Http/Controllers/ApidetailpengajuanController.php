@@ -31,7 +31,7 @@ class ApidetailpengajuanController extends Controller
 
     public function index(Request $request)
     {
-      $list_pengajuan = DB::select( DB::raw("SELECT *,list_pengajuan.id AS id_main, master_kelompok_kegiatan.nama AS nama_kelompok, master_daftar_rencana.nama AS nama_daftar FROM list_pengajuan LEFT JOIN master_kelompok_kegiatan ON list_pengajuan.id_kelompok=master_kelompok_kegiatan.id_kelompok LEFT JOIN master_daftar_rencana ON list_pengajuan.id_daftar=master_daftar_rencana.id_daftar where master_kelompok_kegiatan.nama != 'null' ORDER BY list_pengajuan.id ASC"));
+      $list_pengajuan = DB::select( "SELECT *,list_pengajuan.id AS id_main, master_kelompok_kegiatan.nama AS nama_kelompok, master_daftar_rencana.nama AS nama_daftar FROM list_pengajuan LEFT JOIN master_kelompok_kegiatan ON list_pengajuan.id_kelompok=master_kelompok_kegiatan.id_kelompok LEFT JOIN master_daftar_rencana ON list_pengajuan.id_daftar=master_daftar_rencana.id_daftar where master_kelompok_kegiatan.nama != 'null' ORDER BY list_pengajuan.id ASC");
       return response()->json($list_pengajuan);
     }
 
@@ -44,7 +44,7 @@ class ApidetailpengajuanController extends Controller
     }
 
     public function insertPertanggungjawaban($id) {
-      	$pengajuan = DB::select( DB::raw("SELECT * FROM pengajuan WHERE no_pengajuan='$id'"));
+      	$pengajuan = DB::select( "SELECT * FROM pengajuan WHERE no_pengajuan=?", [$id]);
         $id_pengajuan = $pengajuan['0']->id;
         $id_user = $pengajuan['0']->id_user;
         $id_project = $pengajuan['0']->id_project;
@@ -52,18 +52,18 @@ class ApidetailpengajuanController extends Controller
         $project = Master_project::findOrFail($id_project);
         $username = $user->username;
         $no_project = $project->no_project;
-        $list_pengajuan = DB::select( DB::raw("SELECT *,list_pengajuan.id AS id_main, master_kelompok_kegiatan.nama AS nama_kelompok, master_daftar_rencana.nama AS nama_daftar FROM list_pengajuan LEFT JOIN master_kelompok_kegiatan ON list_pengajuan.id_kelompok=master_kelompok_kegiatan.id_kelompok LEFT JOIN master_daftar_rencana ON list_pengajuan.id_daftar=master_daftar_rencana.id_daftar WHERE id_pengajuan='$id_pengajuan' ORDER BY list_pengajuan.id ASC"));
-        $kasbank = DB::select( DB::raw("SELECT * FROM kasbank"));
-        $departemen = DB::select( DB::raw("SELECT * FROM departemen ORDER BY id DESC"));
+        $list_pengajuan = DB::select( "SELECT *,list_pengajuan.id AS id_main, master_kelompok_kegiatan.nama AS nama_kelompok, master_daftar_rencana.nama AS nama_daftar FROM list_pengajuan LEFT JOIN master_kelompok_kegiatan ON list_pengajuan.id_kelompok=master_kelompok_kegiatan.id_kelompok LEFT JOIN master_daftar_rencana ON list_pengajuan.id_daftar=master_daftar_rencana.id_daftar WHERE id_pengajuan='$id_pengajuan' ORDER BY list_pengajuan.id ASC");
+        $kasbank = DB::select( "SELECT * FROM kasbank");
+        $departemen = DB::select( "SELECT * FROM departemen ORDER BY id DESC");
         $count_status = DB::table('list_pengajuan')->where('id_pengajuan',$id_pengajuan)->where('status_pertanggungjawaban','!=','1')->count();
         $dana_dilaporkan = DB::table('detail_pertanggungjawaban')->where('id_pengajuan',$id_pengajuan)->where('status_tambahan',0)->selectRaw('sum(nominal_realisasi) as dana')->get();
         $cek_view = DB::table('finish_pertanggungjawaban')->where('id_pengajuan',$id_pengajuan)->count();
         if ($cek_view==0) {
             return view('pertanggungjawaban.addPertanggungjawaban',['pengajuan'=>$pengajuan,'list_pengajuan'=>$list_pengajuan,'departemen'=>$departemen,'kasbank'=>$kasbank,'count_status'=>$count_status,'dana_dilaporkan'=>$dana_dilaporkan,'id_pengajuan'=>$id_pengajuan,'username'=>$username,'no_project'=>$no_project]);
         } else {
-            $deskripsi_pj = DB::select( DB::raw("SELECT master_kelompok_kegiatan.nama AS nama_departemen,master_daftar_rencana.nama,pertanggungjawaban.deskripsi FROM list_pengajuan LEFT JOIN pertanggungjawaban ON list_pengajuan.id=pertanggungjawaban.id_listpengajuan LEFT JOIN master_daftar_rencana ON list_pengajuan.id_daftar = master_daftar_rencana.id_daftar LEFT JOIN master_kelompok_kegiatan ON list_pengajuan.id_kelompok = master_kelompok_kegiatan.id_kelompok WHERE pertanggungjawaban.id_pengajuan='$id_pengajuan' ORDER BY pertanggungjawaban.id ASC"));
-            $pj = DB::select( DB::raw("SELECT *,nominal_realisasi,images,nama_departemen,deskripsi FROM list_pengajuan LEFT JOIN detail_pertanggungjawaban ON list_pengajuan.id = detail_pertanggungjawaban.id_listpengajuan LEFT JOIN pertanggungjawaban ON list_pengajuan.id=pertanggungjawaban.id_listpengajuan WHERE detail_pertanggungjawaban.id_pengajuan='$id_pengajuan' ORDER BY list_pengajuan.id ASC"));
-            $finish = DB::select( DB::raw("SELECT * FROM finish_pertanggungjawaban LEFT JOIN kasbank ON finish_pertanggungjawaban.metode=kasbank.kode_perkiraan LEFT JOIN listkasbank ON finish_pertanggungjawaban.sumber=listkasbank.kode_kasbank WHERE id_pengajuan='$id_pengajuan'"));
+            $deskripsi_pj = DB::select( "SELECT master_kelompok_kegiatan.nama AS nama_departemen,master_daftar_rencana.nama,pertanggungjawaban.deskripsi FROM list_pengajuan LEFT JOIN pertanggungjawaban ON list_pengajuan.id=pertanggungjawaban.id_listpengajuan LEFT JOIN master_daftar_rencana ON list_pengajuan.id_daftar = master_daftar_rencana.id_daftar LEFT JOIN master_kelompok_kegiatan ON list_pengajuan.id_kelompok = master_kelompok_kegiatan.id_kelompok WHERE pertanggungjawaban.id_pengajuan='$id_pengajuan' ORDER BY pertanggungjawaban.id ASC");
+            $pj = DB::select( "SELECT *,nominal_realisasi,images,nama_departemen,deskripsi FROM list_pengajuan LEFT JOIN detail_pertanggungjawaban ON list_pengajuan.id = detail_pertanggungjawaban.id_listpengajuan LEFT JOIN pertanggungjawaban ON list_pengajuan.id=pertanggungjawaban.id_listpengajuan WHERE detail_pertanggungjawaban.id_pengajuan='$id_pengajuan' ORDER BY list_pengajuan.id ASC");
+            $finish = DB::select( "SELECT * FROM finish_pertanggungjawaban LEFT JOIN kasbank ON finish_pertanggungjawaban.metode=kasbank.kode_perkiraan LEFT JOIN listkasbank ON finish_pertanggungjawaban.sumber=listkasbank.kode_kasbank WHERE id_pengajuan='$id_pengajuan'");
             return view('pertanggungjawaban.finishPertanggungjawaban',['pengajuan'=>$pengajuan,'list_pengajuan'=>$list_pengajuan,'departemen'=>$departemen,'kasbank'=>$kasbank,'count_status'=>$count_status,'dana_dilaporkan'=>$dana_dilaporkan,'id_pengajuan'=>$id_pengajuan,'pj'=>$pj,'finish'=>$finish,'deskripsi_pj'=>$deskripsi_pj]);
         }
 
@@ -71,16 +71,16 @@ class ApidetailpengajuanController extends Controller
 
     public function getPertanggungjawaban(Request $request){
         $id_listpengajuan = $request->id;
-        $pengajuan = DB::select( DB::raw("SELECT * FROM list_pengajuan WHERE id='$id_listpengajuan'"));
+        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id=?", [$id_listpengajuan]);
         $id_subinduk = $pengajuan['0']->id_daftar;
-        $daftar_rencana = DB::select( DB::raw("SELECT * FROM master_daftar_rencana WHERE id_daftar='$id_subinduk'"));
+        $daftar_rencana = DB::select( "SELECT * FROM master_daftar_rencana WHERE id_daftar='$id_subinduk'");
         $noWithIndent = $daftar_rencana['0']->noWithIndent;
-        $pengajuan = DB::select( DB::raw("SELECT * FROM list_pengajuan WHERE id='$id_listpengajuan'"));
+        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id=?", [$id_listpengajuan]);
         $id_pengajuan = $pengajuan['0']->id_pengajuan;
         $id_kelompok = $pengajuan['0']->id_kelompok;
-        $induk = DB::select( DB::raw("SELECT * FROM master_kelompok_kegiatan WHERE id_kelompok='$id_kelompok'"));
+        $induk = DB::select( "SELECT * FROM master_kelompok_kegiatan WHERE id_kelompok='$id_kelompok'");
         $nama_induk = $induk['0']->nama;
-        $kasbank = DB::select( DB::raw("SELECT * FROM kasbank"));
+        $kasbank = DB::select( "SELECT * FROM kasbank");
         return view('pertanggungjawaban/detailPertanggungjawaban',['nama_induk'=>$nama_induk,'id_listpengajuan'=>$id_listpengajuan,'id_pengajuan'=>$id_pengajuan,'noWithIndent'=>$noWithIndent,'nama_induk'=>$nama_induk]);
     }
 
@@ -88,19 +88,19 @@ class ApidetailpengajuanController extends Controller
 
     public function changePertanggungjawaban(Request $request){
         $id_listpengajuan = $request->id;
-        $pengajuan = DB::select( DB::raw("SELECT * FROM list_pengajuan WHERE id='$id_listpengajuan'"));
+        $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id=?", [$id_listpengajuan]);
         $id_pengajuan = $pengajuan['0']->id_pengajuan;
         $id_kelompok = $pengajuan['0']->id_kelompok;
-        $induk = DB::select( DB::raw("SELECT * FROM master_kelompok_kegiatan WHERE id_kelompok='$id_kelompok'"));
+        $induk = DB::select( "SELECT * FROM master_kelompok_kegiatan WHERE id_kelompok='$id_kelompok'");
         $nama_induk = $induk['0']->nama;
         $id_subinduk = $pengajuan['0']->id_daftar;
-        $daftar_rencana = DB::select( DB::raw("SELECT * FROM master_daftar_rencana WHERE id_daftar='$id_subinduk'"));
+        $daftar_rencana = DB::select( "SELECT * FROM master_daftar_rencana WHERE id_daftar='$id_subinduk'");
         $noWithIndent = $daftar_rencana['0']->noWithIndent;
-        $cek_pertanggungjawaban = DB::select( DB::raw("SELECT * FROM pertanggungjawaban WHERE id_listpengajuan='$id_listpengajuan'"));
+        $cek_pertanggungjawaban = DB::select( "SELECT * FROM pertanggungjawaban WHERE id_listpengajuan=?", [$id_listpengajuan]);
         $id_pertanggungjawaban = $cek_pertanggungjawaban['0']->id;
-        $detail_pertanggungjawaban = DB::select( DB::raw("SELECT * FROM detail_pertanggungjawaban WHERE id_pertanggungjawaban='$id_pertanggungjawaban'"));
-        $pertanggungjawaban = DB::select( DB::raw("SELECT * FROM pertanggungjawaban WHERE id='$id_pertanggungjawaban'"));
-        $kasbank = DB::select( DB::raw("SELECT * FROM kasbank"));
+        $detail_pertanggungjawaban = DB::select( "SELECT * FROM detail_pertanggungjawaban WHERE id_pertanggungjawaban='$id_pertanggungjawaban'");
+        $pertanggungjawaban = DB::select( "SELECT * FROM pertanggungjawaban WHERE id='$id_pertanggungjawaban'");
+        $kasbank = DB::select( "SELECT * FROM kasbank");
         return view('pertanggungjawaban/changePertanggungjawaban',['nama_induk'=>$nama_induk,'id_listpengajuan'=>$id_listpengajuan,'id_pengajuan'=>$id_pengajuan,'pertanggungjawaban'=>$pertanggungjawaban,'detail_pertanggungjawaban'=>$detail_pertanggungjawaban,'noWithIndent'=>$noWithIndent]);
     }
 
@@ -391,7 +391,7 @@ class ApidetailpengajuanController extends Controller
         $token = Api::where('id', 1)->get()->pluck('token');
         $session = Api::where('id', 1)->get()->pluck('session');
         $url = 'https://zeus.accurate.id/accurate/api/journal-voucher/save.do';
-        $api = DB::select( DB::raw("SELECT nominal_realisasi as amount,amountType,subsidiaryType,detail_pertanggungjawaban.created_by AS employeeNo,detail_pertanggungjawaban.nama_departemen AS departmentName,no_project AS projectNo,noWithIndent AS accountNo from detail_pertanggungjawaban  LEFT JOIN pengajuan ON detail_pertanggungjawaban.id_pengajuan = pengajuan.id LEFT JOIN master_project ON pengajuan.id_project = master_project.id WHERE id_pengajuan='$request->id_pengajuan'"));
+        $api = DB::select( "SELECT nominal_realisasi as amount,amountType,subsidiaryType,detail_pertanggungjawaban.created_by AS employeeNo,detail_pertanggungjawaban.nama_departemen AS departmentName,no_project AS projectNo,noWithIndent AS accountNo from detail_pertanggungjawaban  LEFT JOIN pengajuan ON detail_pertanggungjawaban.id_pengajuan = pengajuan.id LEFT JOIN master_project ON pengajuan.id_project = master_project.id WHERE id_pengajuan=?", [$request->id_pengajuan]);
         $tglpost = date("d/m/Y", strtotime($request->tanggal_pertanggungjawaban));
         $dataapi =  [
                       'detailJournalVoucher' => $api,

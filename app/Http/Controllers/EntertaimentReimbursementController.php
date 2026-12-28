@@ -547,7 +547,7 @@ class EntertaimentReimbursementController extends Controller
         }
         
         $id_user = auth()->user()->id;
-        $check_approval  = DB::select( DB::raw("SELECT count(id) AS id FROM users WHERE id_approval = '$id_user'"))['0']->id;
+        $check_approval  = DB::select( "SELECT count(id) AS id FROM users WHERE id_approval = '$id_user'")['0']->id;
 
         return view('reimbursement-entertaiment.index',[
             'check_approval' => $check_approval,
@@ -723,7 +723,7 @@ class EntertaimentReimbursementController extends Controller
                 $data->id,
                 ['status' => $status]
             );
-            $id_reim  = DB::select( DB::raw("SELECT max(id) AS id FROM reimbursement"))['0']->id;
+            $id_reim  = DB::select( "SELECT max(id) AS id FROM reimbursement")['0']->id;
 
             for ($i = 0; $i < count($request->empty_zone); $i++) {
                 $new = new ReimbursementEntertaiment();
@@ -977,7 +977,7 @@ class EntertaimentReimbursementController extends Controller
             );
             
             
-            DB::select(DB::raw("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = '$id'"));
+            DB::select("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = ?", [$id]);
             
             for ($i=0; $i < count($request->empty_zone); $i++) { 
                 $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
@@ -985,7 +985,7 @@ class EntertaimentReimbursementController extends Controller
                     : 0;
                 $legacyEvidence = '';
                 if ($oldDetailId > 0) {
-                    $rowEv = DB::select(DB::raw("SELECT evidence FROM reimbursement_entertaiments WHERE id='$oldDetailId'"));
+                    $rowEv = DB::select("SELECT evidence FROM reimbursement_entertaiments WHERE id='$oldDetailId'");
                     $legacyEvidence = !empty($rowEv) ? ($rowEv[0]->evidence ?? '') : '';
                 }
                 
@@ -1020,7 +1020,7 @@ class EntertaimentReimbursementController extends Controller
                 
             }
             
-            $delete = DB::select(DB::raw("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = '$id' AND status=0"));
+            $delete = DB::select("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = ? AND status=0", [$id]);
             
             $this->syncEntertainmentParentTotals((int) $id);
             
@@ -1098,7 +1098,7 @@ class EntertaimentReimbursementController extends Controller
     {
         DB::beginTransaction();
 
-        $cek_iduser = DB::select(DB::raw("SELECT id_user FROM reimbursement WHERE id='$id'"))['0']->id_user;
+        $cek_iduser = DB::select("SELECT id_user FROM reimbursement WHERE id=?", [$id])['0']->id_user;
 
         if(auth()->user()->id == $cek_iduser) {
 
@@ -1133,7 +1133,7 @@ class EntertaimentReimbursementController extends Controller
                 );
                 
                 
-                DB::select(DB::raw("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = '$id'"));
+                DB::select("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = ?", [$id]);
                 
                 for ($i=0; $i < count($request->empty_zone); $i++) { 
                     $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
@@ -1141,7 +1141,7 @@ class EntertaimentReimbursementController extends Controller
                         : 0;
                     $legacyEvidence = '';
                     if ($oldDetailId > 0) {
-                        $rowEv = DB::select(DB::raw("SELECT evidence FROM reimbursement_entertaiments WHERE id='$oldDetailId'"));
+                        $rowEv = DB::select("SELECT evidence FROM reimbursement_entertaiments WHERE id='$oldDetailId'");
                         $legacyEvidence = !empty($rowEv) ? ($rowEv[0]->evidence ?? '') : '';
                     }
                     
@@ -1176,7 +1176,7 @@ class EntertaimentReimbursementController extends Controller
                     
                 }
                 
-                $delete = DB::select(DB::raw("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = '$id' AND status=0"));
+                $delete = DB::select("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = ? AND status=0", [$id]);
                 
                 $this->syncEntertainmentParentTotals((int) $id);
                 
@@ -1230,7 +1230,7 @@ class EntertaimentReimbursementController extends Controller
                 );
                 
                 
-                DB::select(DB::raw("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = '$id'"));
+                DB::select("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = ?", [$id]);
                 
                 for ($i=0; $i < count($request->empty_zone); $i++) { 
                     $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
@@ -1238,7 +1238,7 @@ class EntertaimentReimbursementController extends Controller
                         : 0;
                     $legacyEvidence = '';
                     if ($oldDetailId > 0) {
-                        $rowEv = DB::select(DB::raw("SELECT evidence FROM reimbursement_entertaiments WHERE id='$oldDetailId'"));
+                        $rowEv = DB::select("SELECT evidence FROM reimbursement_entertaiments WHERE id='$oldDetailId'");
                         $legacyEvidence = !empty($rowEv) ? ($rowEv[0]->evidence ?? '') : '';
                     }
                     
@@ -1273,7 +1273,7 @@ class EntertaimentReimbursementController extends Controller
                     
                 }
                 
-                $delete = DB::select(DB::raw("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = '$id' AND status=0"));
+                $delete = DB::select("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = ? AND status=0", [$id]);
                 
                 $this->syncEntertainmentParentTotals((int) $id);
                 
@@ -1641,7 +1641,7 @@ class EntertaimentReimbursementController extends Controller
                     ])
                     ->post();
 
-                    $hr_ga = DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Finance'"));
+                    $hr_ga = DB::select("SELECT * FROM users WHERE jabatan='Finance'");
 
                     foreach($hr_ga as $hr) {
 
@@ -1684,7 +1684,7 @@ class EntertaimentReimbursementController extends Controller
                     ])
                     ->post();
 
-                    $finance = DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Finance Supervisor'"));
+                    $finance = DB::select("SELECT * FROM users WHERE jabatan='Finance Supervisor'");
 
                     foreach($finance as $fn) {
 
@@ -1770,7 +1770,7 @@ class EntertaimentReimbursementController extends Controller
                     ])
                     ->post();
 
-                    $finance = DB::select(DB::raw("SELECT * FROM users WHERE jabatan='Owner'"));
+                    $finance = DB::select("SELECT * FROM users WHERE jabatan='Owner'");
 
                     foreach($finance as $fn) {
 

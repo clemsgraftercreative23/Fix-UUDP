@@ -19,20 +19,20 @@ class UseraplikasiController extends Controller
     
     public function index(Request $request)
     {
-        $user = DB::select( DB::raw("SELECT * FROM users WHERE jabatan='superadmin' OR jabatan='Owner' OR jabatan='Finance' OR jabatan='Direktur Operasional'  OR jabatan='Direktur Utama'" ));  
+        $user = DB::select( "SELECT * FROM users WHERE jabatan='superadmin' OR jabatan='Owner' OR jabatan='Finance' OR jabatan='Direktur Operasional'  OR jabatan='Direktur Utama'" );  
         return view('user/index',['user'=>$user]);
     }
 
     public function add_user()
     {
-         $user = DB::select( DB::raw("SELECT * FROM users" ));  
+         $user = DB::select( "SELECT * FROM users" );  
         return view('user/add_user',['user'=>$user]);
     }
 
     public function edit_useraplikasi($id)
     {
-        $us = DB::select( DB::raw("SELECT * FROM users WHERE id='$id'" ));  
-        $user = DB::select( DB::raw("SELECT * FROM users" ));  
+        $us = DB::select( "SELECT * FROM users WHERE id='$id'" );  
+        $user = DB::select( "SELECT * FROM users" );  
         return view('user/edit_user',['user'=>$user,'us'=>$us]);
     }
     

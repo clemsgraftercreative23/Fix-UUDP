@@ -21,7 +21,7 @@ class KasbankController extends Controller
     }
 
     public function index () {
-    	$kasbank = DB::select( DB::raw("SELECT * FROM kasbank"));
+    	$kasbank = DB::select( "SELECT * FROM kasbank");
         return view('kasbank.index',['kasbank'=>$kasbank]);
     	
     }
