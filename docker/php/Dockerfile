@@ -1,7 +1,7 @@
-# Dev lokal saja. Laravel 5.8 / PHPUnit 7.5 butuh PHP 7.4 (lihat composer.json).
+# Dev lokal saja. Versi PHP disamakan dengan produksi (lihat composer.json).
 FROM composer:2 AS composer
 
-FROM php:7.4-apache
+FROM php:8.3-apache
 
 COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
 RUN install-php-extensions pdo_mysql gd zip intl bcmath exif pcntl opcache

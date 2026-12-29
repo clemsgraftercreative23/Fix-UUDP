@@ -73,10 +73,10 @@ class AccurateClientWriteTest extends TestCase
 
         (new AccurateApiTokenClient())->request('POST', self::PATH, '{"keterangan":"isi-payload"}');
 
-        $this->assertContains('Accurate write not confirmed', $logged);
-        $this->assertNotContains('rahasia-token', $logged);
-        $this->assertNotContains('signature', $logged);
-        $this->assertNotContains('isi-payload', $logged);
+        $this->assertStringContainsString('Accurate write not confirmed', $logged);
+        $this->assertStringNotContainsString('rahasia-token', $logged);
+        $this->assertStringNotContainsString('signature', $logged);
+        $this->assertStringNotContainsString('isi-payload', $logged);
     }
 
     public function test_tls_certificate_is_verified_by_default(): void

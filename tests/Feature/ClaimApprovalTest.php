@@ -7,6 +7,7 @@ use App\Support\ApprovalStep;
 use Illuminate\Support\Facades\DB;
 use Tests\InMemorySchema;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /** Approve/reject/rollback klaim lewat ReimbursementController (dipakai Driver, Travel, Entertainment, Medical). */
 class ClaimApprovalTest extends TestCase
@@ -48,7 +49,7 @@ class ClaimApprovalTest extends TestCase
         $this->assertSame(2, (int) $claim->fresh()->status);
     }
 
-    /** @dataProvider closedStatuses */
+    #[DataProvider('closedStatuses')]
     public function test_nobody_can_reject_a_claim_that_left_the_approval_line($status)
     {
         $claim = $this->claim($status, 1, ['tgl_pencairan' => '2026-12-01 10:00:00']);
@@ -62,12 +63,12 @@ class ClaimApprovalTest extends TestCase
         $this->assertSame($status, (int) $claim->fresh()->status);
     }
 
-    public function closedStatuses(): array
+    public static function closedStatuses(): array
     {
         return ['siap cair' => [3], 'sudah dibayar' => [5], 'draft' => [10]];
     }
 
-    /** @dataProvider approverPerStep */
+    #[DataProvider('approverPerStep')]
     public function test_each_step_can_be_rejected_only_by_its_own_approver($status, $allowed, $denied)
     {
         $claim = $this->claim($status);
@@ -83,7 +84,7 @@ class ClaimApprovalTest extends TestCase
         $this->assertSame('nota buram', $claim->reject_reason);
     }
 
-    public function approverPerStep(): array
+    public static function approverPerStep(): array
     {
         return [
             'head dept' => [0, 'head', 'Direktur Operasional'],

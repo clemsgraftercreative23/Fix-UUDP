@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class ReimbursementTravelDetail extends Model
 {
+    use \App\Support\KeepsDateFormat;
     //
     protected $guarded = [];
 

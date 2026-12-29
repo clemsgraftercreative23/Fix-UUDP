@@ -225,8 +225,8 @@ class TravelSubmissionTest extends TestCase
 
         $this->assertSame([$shared->file_name], ReimbursementAttachment::where('reimbursement_id', $claim->id)->pluck('file_name')->all());
         $this->assertSame('', (string) $kept->details()->value('evidence'));
-        $this->assertFileNotExists(public_path('images/file_bukti/' . $row->file_name));
-        $this->assertFileNotExists(public_path('images/file_bukti/' . $general->file_name));
+        $this->assertFileDoesNotExist(public_path('images/file_bukti/' . $row->file_name));
+        $this->assertFileDoesNotExist(public_path('images/file_bukti/' . $general->file_name));
         $this->assertFileExists(public_path('images/file_bukti/' . $shared->file_name));
     }
 

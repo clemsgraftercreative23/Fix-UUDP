@@ -6,13 +6,13 @@ Tidak ada staging, jadi alurnya: **uji di lokal → deploy ke production → cek
 
 Versi cetak: [alur-deploy.pdf](alur-deploy.pdf)
 
-Lingkungan: Ubuntu 24.04, NGINX, PHP-FPM 7.4, MySQL 8, Supervisor. Aplikasi ada di `/var/www/html/uudp`.
-Selalu tulis `php7.4`, bukan `php`, karena di server `php` bisa mengarah ke versi lain.
-Ganti `USER`, `NAMA_DB`, dan `IP_KANTOR` sesuai server.
+Lingkungan: Ubuntu 24.04, NGINX, PHP-FPM 8.3, MySQL 8, Supervisor. Aplikasi ada di `/var/www/html/uudp`.
+Selalu tulis `php8.3`, bukan `php`, karena di server `php` masih mengarah ke 7.4 (dipakai folder staging).
+Ganti `USER`, `NAMA_DB`, dan `DOMAIN` sesuai server.
 
 ## 1. Uji E2E di lokal
 
-Lingkungan lokal sudah disiapkan dengan Docker (PHP 7.4 dan MySQL 8):
+Lingkungan lokal sudah disiapkan dengan Docker (PHP 8.3 dan MySQL 8):
 
 ```bash
 cp .env.example .env
@@ -60,12 +60,12 @@ Lakukan **sebelum** backup, supaya tidak ada transaksi yang masuk setelah backup
 ```bash
 cd /var/www/html/uudp
 git status --short        # harus kosong; kalau tidak, cari tahu dulu perubahan siapa
-sudo -u www-data php7.4 artisan down --message="Pemeliharaan sebentar" --retry=60 --allow=IP_KANTOR
+sudo -u www-data php8.3 artisan down --retry=60 --secret=KODE_RAHASIA
 sudo supervisorctl stop uudp-queue
 ```
 
-`--allow` membuat tim tetap bisa membuka aplikasi dari IP itu. Kalau server ada di belakang load balancer,
-IP pengunjung bisa tidak terbaca; cek langkah 6 dari server atau lewat VPN.
+Ganti `KODE_RAHASIA` dengan teks acak. Tim tetap bisa masuk dengan membuka `https://DOMAIN/KODE_RAHASIA` sekali;
+setelah itu browser mereka melewati mode pemeliharaan.
 
 ## 4. Backup
 
@@ -95,12 +95,12 @@ Hasilnya harus berisi angka. Kalau kosong, perbaiki dulu; pembanding yang kosong
 
 ```bash
 git fetch origin && git checkout master && git pull --ff-only
-php7.4 $(command -v composer) install --no-dev
-sudo -u www-data php7.4 artisan migrate --pretend     # baca dulu apa yang akan berubah, lalu:
-sudo -u www-data php7.4 artisan migrate --force
-sudo -u www-data php7.4 artisan config:clear
-sudo -u www-data php7.4 artisan view:clear
-sudo systemctl reload php7.4-fpm
+php8.3 $(command -v composer) install --no-dev
+sudo -u www-data php8.3 artisan migrate --pretend     # baca dulu apa yang akan berubah, lalu:
+sudo -u www-data php8.3 artisan migrate --force
+sudo -u www-data php8.3 artisan config:clear
+sudo -u www-data php8.3 artisan view:clear
+sudo systemctl reload php8.3-fpm
 ```
 
 Cukup sekali: pastikan blok `server { }` di NGINX memuat aturan untuk folder upload, lalu muat ulang NGINX.
@@ -115,7 +115,7 @@ sudo nginx -t && sudo systemctl reload nginx
 ```
 
 Jangan jalankan `composer update` (versi package jadi berbeda dari yang sudah diuji) atau `artisan route:cache`
-(tidak didukung karena ada route berbentuk closure).
+(gagal karena dua route memakai nama `home`).
 
 ## 6. Cek sebelum dibuka
 
@@ -133,7 +133,7 @@ Aplikasi masih dalam mode pemeliharaan, jadi pengguna belum terdampak kalau ada 
 
 ```bash
 sudo supervisorctl start uudp-queue
-sudo -u www-data php7.4 artisan up
+sudo -u www-data php8.3 artisan up
 ```
 
 Jangan membuat klaim palsu. Dampingi **satu klaim nyata bernilai kecil** dari awal sampai akhir. Ini pertama
@@ -164,17 +164,27 @@ dua kali di Accurate. Masalah kecil yang bisa segera dibetulkan tidak perlu roll
 
 ```bash
 cd /var/www/html/uudp
-sudo -u www-data php7.4 artisan down --allow=IP_KANTOR
+sudo -u www-data php8.3 artisan down --secret=KODE_RAHASIA
 git checkout "$(cat ~/uudp-versi-lama.txt)"
-php7.4 $(command -v composer) install --no-dev
-sudo -u www-data php7.4 artisan config:clear
-sudo -u www-data php7.4 artisan view:clear
-sudo systemctl reload php7.4-fpm
+php8.3 $(command -v composer) install --no-dev
+sudo -u www-data php8.3 artisan config:clear
+sudo -u www-data php8.3 artisan view:clear
+sudo systemctl reload php8.3-fpm
 sudo supervisorctl restart uudp-queue
 # ulangi pengecekan di langkah 6, lalu:
-sudo -u www-data php7.4 artisan up
+sudo -u www-data php8.3 artisan up
 ```
 
 - **Jangan** jalankan `migrate:rollback`, karena bisa menghapus kolom beserta isinya.
 - **Restore database hanya kalau datanya rusak.** Transaksi yang masuk setelah backup akan hilang.
 - Cari penyebabnya, perbaiki, lalu mulai lagi dari langkah 1.
+
+## Kembali ke Laravel 5.8
+
+Versi sebelum upgrade (`4ce7276`) hanya jalan di PHP 7.4. Kalau rollback sampai ke versi itu, selain langkah di atas:
+
+- jalankan `composer install` dan `artisan` dengan `php7.4`;
+- kembalikan `fastcgi_pass` di NGINX ke `unix:/run/php/php7.4-fpm.sock`, lalu muat ulang NGINX;
+- kembalikan `php8.3` ke `php7.4` di cron `uudp`.
+
+Upgrade ini tidak mengubah database, jadi database tidak perlu dikembalikan. Pengguna hanya perlu login ulang.

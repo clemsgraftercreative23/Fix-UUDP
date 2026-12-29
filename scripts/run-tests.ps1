@@ -1,10 +1,7 @@
-# Runs the PHPUnit suite with a PHP 7.4 binary.
+# Runs the PHPUnit suite with a PHP 8.3 binary.
 #
-# Why: this app is Laravel 5.8 / PHPUnit 7.5 (see composer.json), which is
-# incompatible with PHP 8+ (PHPUnit 7.5's Configuration.php crashes on PHP 8
-# with "Cannot acquire reference to $GLOBALS"). If the machine's default
-# `php` on PATH is 8.x, running `vendor\bin\phpunit` directly will fail or
-# hang. Set $env:PHP74_BIN to override the auto-detected path.
+# Why: this app is Laravel 13 / PHPUnit 12 (see composer.json), which needs
+# PHP 8.3 or newer. Set $env:PHP83_BIN to override the auto-detected path.
 #
 # Usage:
 #   ./scripts/run-tests.ps1                       # run everything
@@ -16,13 +13,13 @@ param(
 )
 
 $candidates = @(@(
-    $env:PHP74_BIN,
-    "C:\laragon\bin\php\php-7.4.33-Win32-vc15-x64\php.exe",
+    $env:PHP83_BIN,
+    "C:\laragon\bin\php\php-8.3.16-Win32-vs16-x64\php.exe",
     "$env:USERPROFILE\scoop\apps\php74\current\php.exe"
 ) | Where-Object { $_ -and (Test-Path $_) })
 
 if ($candidates.Count -eq 0) {
-    Write-Error "Could not find a PHP 7.4 binary. Set `$env:PHP74_BIN to its full path and retry."
+    Write-Error "Could not find a PHP 8.3 binary. Set `$env:PHP83_BIN to its full path and retry."
     exit 1
 }
 

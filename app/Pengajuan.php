@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use DB;
 class Pengajuan extends Model
 {
+    use \App\Support\KeepsDateFormat;
 
   // public $timestamps = false;
     protected $table = "pengajuan";

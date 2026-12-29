@@ -365,7 +365,7 @@
                 $periodDays = null;
                 try {
                     if (!empty($start_date) && !empty($end_date)) {
-                        $periodDays = \Carbon\Carbon::parse($start_date)->startOfDay()->diffInDays(\Carbon\Carbon::parse($end_date)->startOfDay()) + 1;
+                        $periodDays = (int) \Carbon\Carbon::parse($start_date)->startOfDay()->diffInDays(\Carbon\Carbon::parse($end_date)->startOfDay()) + 1;
                     }
                 } catch (\Exception $e) {
                     $periodDays = null;

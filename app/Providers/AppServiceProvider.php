@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\URL;
@@ -27,6 +28,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot()
     {
+        // Bawaan Laravel 8+ memakai Tailwind; tampilan aplikasi ini Bootstrap 4.
+        Paginator::useBootstrapFour();
+
         // Console commands (artisan, queue workers, tests) must not block on a
         // live Accurate API call during boot — it previously hung every CLI
         // invocation and made the test suite unrunnable.

@@ -166,7 +166,7 @@ class ReminderCycleTest extends TestCase
 
         $log = DB::table('approval_reminder_logs')->first();
         $this->assertSame('failed', $log->status);
-        $this->assertContains('invalid token', $log->error_message);
+        $this->assertStringContainsString('invalid token', $log->error_message);
         $this->assertEquals(0, DB::table('approval_reminders')->value('send_count'));
     }
 }

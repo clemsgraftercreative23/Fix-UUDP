@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class ApprovalReminder extends Model
 {
+    use \App\Support\KeepsDateFormat;
     protected $table = 'approval_reminders';
 
     protected $guarded = [];
@@ -15,15 +16,12 @@ class ApprovalReminder extends Model
         'is_active' => 'boolean',
         'send_count' => 'integer',
         'source_status' => 'integer',
-    ];
-
-    protected $dates = [
-        'first_due_at',
-        'next_send_at',
-        'expires_at',
-        'last_sent_at',
-        'last_attempt_at',
-        'stopped_at',
+        'first_due_at' => 'datetime',
+        'next_send_at' => 'datetime',
+        'expires_at' => 'datetime',
+        'last_sent_at' => 'datetime',
+        'last_attempt_at' => 'datetime',
+        'stopped_at' => 'datetime',
     ];
 
     public function subject()
