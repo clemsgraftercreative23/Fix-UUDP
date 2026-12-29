@@ -237,7 +237,6 @@ class TravelSubmissionTest extends TestCase
             ['reimburse' => [['files' => [$this->photo('a'), $this->photo('b')]]]]
         );
         $collect = new ReflectionMethod(TravelReimbursementController::class, 'collectAllSubmissionFiles');
-        $collect->setAccessible(true);
 
         $this->assertCount(1, $collect->invoke($this->app->make(TravelReimbursementController::class), $request));
     }

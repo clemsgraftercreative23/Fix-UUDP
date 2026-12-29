@@ -142,7 +142,7 @@ trait CreatesTravelClaims
         return $this->actingAs($user)->postJson($uri, $data);
     }
 
-    protected function updateAll(User $user, Reimbursement $claim, string $button, array $legs = null, array $overrides = [])
+    protected function updateAll(User $user, Reimbursement $claim, string $button, ?array $legs = null, array $overrides = [])
     {
         return $this->submitForm($user, 'reimbursement-travel/update-all/' . $claim->id, array_merge([
             'id_user' => $claim->id_user,

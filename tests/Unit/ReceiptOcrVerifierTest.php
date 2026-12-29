@@ -19,7 +19,6 @@ class ReceiptOcrVerifierTest extends TestCase
         $this->imagePath = sys_get_temp_dir() . '/receipt_ocr_test_' . uniqid() . '.jpg';
         $image = imagecreatetruecolor(2, 2);
         imagejpeg($image, $this->imagePath);
-        imagedestroy($image);
 
         $this->textPath = sys_get_temp_dir() . '/receipt_ocr_test_' . uniqid() . '.txt';
         file_put_contents($this->textPath, 'not an image');

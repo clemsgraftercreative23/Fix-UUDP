@@ -34,7 +34,6 @@ class TravelDayFileRetaggedToRowTest extends TestCase
     private function invokePrivate($method, ...$args)
     {
         $m = new ReflectionMethod(TravelReimbursementController::class, $method);
-        $m->setAccessible(true);
         return $m->invoke((new \ReflectionClass(TravelReimbursementController::class))->newInstanceWithoutConstructor(), ...$args);
     }
 

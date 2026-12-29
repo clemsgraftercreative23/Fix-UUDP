@@ -48,7 +48,6 @@ class TravelRescueKeptAttachmentsTest extends TestCase
     private function run_($keep, $saved)
     {
         $m = new ReflectionMethod(TravelReimbursementController::class, 'rescueKeptAttachmentsOfUnsavedRows');
-        $m->setAccessible(true);
         $m->invoke((new \ReflectionClass(TravelReimbursementController::class))->newInstanceWithoutConstructor(), $keep, $saved, 7, 99);
     }
 
@@ -80,7 +79,6 @@ class TravelRescueKeptAttachmentsTest extends TestCase
     private function promote($ids)
     {
         $m = new ReflectionMethod(TravelReimbursementController::class, 'promoteRowAttachmentsToDay');
-        $m->setAccessible(true);
         $m->invoke((new \ReflectionClass(TravelReimbursementController::class))->newInstanceWithoutConstructor(), $ids, 7, 99);
     }
 

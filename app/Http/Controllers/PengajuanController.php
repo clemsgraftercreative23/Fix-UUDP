@@ -470,7 +470,7 @@ class PengajuanController extends Controller
        * Pindahkan pengajuan satu tahap. Jabatan dicek di server (tombol di layar bukan pengaman),
        * dan status hanya berubah kalau masih di tahap $from, sehingga klik ganda / lompat tahap ditolak.
        */
-      private function approveStep(Request $request, array $roles, $from, array $data, callable $afterMove = null)
+      private function approveStep(Request $request, array $roles, $from, array $data, ?callable $afterMove = null)
       {
         abort_unless(JabatanClassifier::hasRole(Auth::user()->jabatan, $roles), 403, 'Anda tidak berhak memproses tahap ini.');
 

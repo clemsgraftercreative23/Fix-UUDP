@@ -5,7 +5,7 @@
 <?php if (!function_exists('rupiah')) {
     function rupiah($angka)
     {
-        return number_format($angka, 0, ',', '.');
+        return number_format((float) $angka, 0, ',', '.');
     }
 } ?>
 

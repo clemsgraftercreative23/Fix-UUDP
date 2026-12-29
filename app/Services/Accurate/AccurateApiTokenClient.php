@@ -142,7 +142,6 @@ class AccurateApiTokenClient
         $body = curl_exec($ch);
         $errno = curl_errno($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
 
         if ($errno !== 0) {
             return false;
@@ -320,7 +319,6 @@ class AccurateApiTokenClient
                 $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 // Bukan CURLINFO_REQUEST_SIZE: libcurl 8.7 melaporkan 0 saat timeout walau request sudah terkirim.
                 $requestSent = curl_getinfo($ch, CURLINFO_PRETRANSFER_TIME) > 0;
-                curl_close($ch);
 
                 if ($errno !== 0) {
                     $lastResponse = [
