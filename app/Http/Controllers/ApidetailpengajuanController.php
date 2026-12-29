@@ -417,7 +417,6 @@ class ApidetailpengajuanController extends Controller
           'X-Session-ID: '.$session['0']));
         $result = curl_exec($ch);
 
-        curl_close($ch);
         //END POST API KE JURNAL UMUM
         return response()->json(['success' => 'Data Added successfully.']);
     }

@@ -205,7 +205,6 @@ class TravelClaimAccessTest extends TestCase
     {
         $claim = $this->makeTravelClaim($this->owner, 2);
         $lock = new ReflectionMethod(TravelReimbursementController::class, 'lockClaimAtStatus');
-        $lock->setAccessible(true);
         $controller = $this->app->make(TravelReimbursementController::class);
 
         $lock->invoke($controller, $claim->id, 2);

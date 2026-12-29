@@ -6,13 +6,13 @@ Tidak ada staging, jadi alurnya: **uji di lokal → deploy ke production → cek
 
 Versi cetak: [alur-deploy.pdf](alur-deploy.pdf)
 
-Lingkungan: Ubuntu 24.04, NGINX, PHP-FPM 8.3, MySQL 8, Supervisor. Aplikasi ada di `/var/www/html/uudp`.
-Selalu tulis `php8.3`, bukan `php`, karena di server `php` masih mengarah ke 7.4 (dipakai folder staging).
+Lingkungan: Ubuntu 24.04, NGINX, PHP-FPM 8.6, MySQL 8, Supervisor. Aplikasi ada di `/var/www/html/uudp`.
+Selalu tulis `php8.6`, bukan `php`, supaya versinya pasti sama dengan yang dipakai website. Folder staging masih memakai `php7.4`.
 Ganti `USER`, `NAMA_DB`, dan `DOMAIN` sesuai server.
 
 ## 1. Uji E2E di lokal
 
-Lingkungan lokal sudah disiapkan dengan Docker (PHP 8.3 dan MySQL 8):
+Lingkungan lokal sudah disiapkan dengan Docker (PHP 8.6 dan MySQL 8):
 
 ```bash
 cp .env.example .env
@@ -60,7 +60,7 @@ Lakukan **sebelum** backup, supaya tidak ada transaksi yang masuk setelah backup
 ```bash
 cd /var/www/html/uudp
 git status --short        # harus kosong; kalau tidak, cari tahu dulu perubahan siapa
-sudo -u www-data php8.3 artisan down --retry=60 --secret=KODE_RAHASIA
+sudo -u www-data php8.6 artisan down --retry=60 --secret=KODE_RAHASIA
 sudo supervisorctl stop uudp-queue
 ```
 
@@ -95,12 +95,12 @@ Hasilnya harus berisi angka. Kalau kosong, perbaiki dulu; pembanding yang kosong
 
 ```bash
 git fetch origin && git checkout master && git pull --ff-only
-php8.3 $(command -v composer) install --no-dev
-sudo -u www-data php8.3 artisan migrate --pretend     # baca dulu apa yang akan berubah, lalu:
-sudo -u www-data php8.3 artisan migrate --force
-sudo -u www-data php8.3 artisan config:clear
-sudo -u www-data php8.3 artisan view:clear
-sudo systemctl reload php8.3-fpm
+php8.6 $(command -v composer) install --no-dev
+sudo -u www-data php8.6 artisan migrate --pretend     # baca dulu apa yang akan berubah, lalu:
+sudo -u www-data php8.6 artisan migrate --force
+sudo -u www-data php8.6 artisan config:clear
+sudo -u www-data php8.6 artisan view:clear
+sudo systemctl reload php8.6-fpm
 ```
 
 Cukup sekali: pastikan blok `server { }` di NGINX memuat aturan untuk folder upload, lalu muat ulang NGINX.
@@ -133,7 +133,7 @@ Aplikasi masih dalam mode pemeliharaan, jadi pengguna belum terdampak kalau ada 
 
 ```bash
 sudo supervisorctl start uudp-queue
-sudo -u www-data php8.3 artisan up
+sudo -u www-data php8.6 artisan up
 ```
 
 Jangan membuat klaim palsu. Dampingi **satu klaim nyata bernilai kecil** dari awal sampai akhir. Ini pertama
@@ -164,15 +164,15 @@ dua kali di Accurate. Masalah kecil yang bisa segera dibetulkan tidak perlu roll
 
 ```bash
 cd /var/www/html/uudp
-sudo -u www-data php8.3 artisan down --secret=KODE_RAHASIA
+sudo -u www-data php8.6 artisan down --secret=KODE_RAHASIA
 git checkout "$(cat ~/uudp-versi-lama.txt)"
-php8.3 $(command -v composer) install --no-dev
-sudo -u www-data php8.3 artisan config:clear
-sudo -u www-data php8.3 artisan view:clear
-sudo systemctl reload php8.3-fpm
+php8.6 $(command -v composer) install --no-dev
+sudo -u www-data php8.6 artisan config:clear
+sudo -u www-data php8.6 artisan view:clear
+sudo systemctl reload php8.6-fpm
 sudo supervisorctl restart uudp-queue
 # ulangi pengecekan di langkah 6, lalu:
-sudo -u www-data php8.3 artisan up
+sudo -u www-data php8.6 artisan up
 ```
 
 - **Jangan** jalankan `migrate:rollback`, karena bisa menghapus kolom beserta isinya.
@@ -185,6 +185,6 @@ Versi sebelum upgrade (`4ce7276`) hanya jalan di PHP 7.4. Kalau rollback sampai 
 
 - jalankan `composer install` dan `artisan` dengan `php7.4`;
 - kembalikan `fastcgi_pass` di NGINX ke `unix:/run/php/php7.4-fpm.sock`, lalu muat ulang NGINX;
-- kembalikan `php8.3` ke `php7.4` di cron `uudp`.
+- kembalikan `php8.6` ke `php7.4` di cron `uudp`.
 
 Upgrade ini tidak mengubah database, jadi database tidak perlu dikembalikan. Pengguna hanya perlu login ulang.

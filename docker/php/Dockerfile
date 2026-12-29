@@ -1,7 +1,7 @@
 # Dev lokal saja. Versi PHP disamakan dengan produksi (lihat composer.json).
 FROM composer:2 AS composer
 
-FROM php:8.3-apache
+FROM php:8.6-apache
 
 COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
 RUN install-php-extensions pdo_mysql gd zip intl bcmath exif pcntl opcache

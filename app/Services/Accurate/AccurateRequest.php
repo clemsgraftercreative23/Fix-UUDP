@@ -10,7 +10,7 @@ use RuntimeException;
  */
 class AccurateRequest
 {
-    public static function send(string $method, string $path, array $body = null): array
+    public static function send(string $method, string $path, ?array $body = null): array
     {
         $client = app(AccurateApiTokenClient::class);
         if (!$client->isConfigured()) {
