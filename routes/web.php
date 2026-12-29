@@ -41,7 +41,8 @@
   Route::post('delete-karyawan','KaryawanController@deleteKaryawan');
 
   // project
-  Route::resource('/project', 'ProjectController')->except(['create', 'show']);
+  // 'update' tidak ikut: namanya dipakai rute POST di bawah, dan Laravel 13 memilih yang pertama.
+  Route::resource('/project', 'ProjectController')->except(['create', 'show', 'update']);
   Route::post('/syncProject', 'ProjectController@syncProject')->name('syncProject');
   Route::post('project/update', 'ProjectController@update')->name('project.update');
   Route::post('project/destroy/{id}', 'ProjectController@destroy');
@@ -122,7 +123,7 @@
 
 
   // karyawan
-  Route::resource('/user_aplikasi', 'UseraplikasiController')->except(['create', 'destroy', 'show', 'store']);
+  Route::resource('/user_aplikasi', 'UseraplikasiController')->except(['create', 'destroy', 'show', 'store', 'update']);
   Route::get('add_user', 'UseraplikasiController@add_user');
   Route::post('user_aplikasi/update', 'UseraplikasiController@update')->name('user_aplikasi.update');
   Route::post('user_aplikasi/remove_jabatan', 'UseraplikasiController@remove_jabatan')->name('user_aplikasi.remove_jabatan');
