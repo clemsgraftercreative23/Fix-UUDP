@@ -12,8 +12,12 @@ use App\Master_daftar_rencana;
 use App\Repositories\ApprovalReminderRepository;
 use App\Support\ActivityLogger;
 use App\Support\ApprovalRollback;
+use App\Support\ApprovalStep;
+use App\Support\ClaimAccess;
+use App\Support\EvidenceUploadGuard;
 use App\Support\FonnteMessenger;
 use App\Support\JabatanClassifier;
+use App\Support\MonthRange;
 use App\Support\ReimbursementWaMessage;
 use DB;
 use App\User;
@@ -542,24 +546,19 @@ class ReimbursementController extends Controller
         if (request()->ajax()) {
             $data = Reimbursement::leftJoin('master_project', 'reimbursement.id_project', 'master_project.id')->select('reimbursement.*', 'master_project.nama', 'master_project.no_project', 'master_project.keterangan');
 
-            if (auth()->user()->jabatan == 'karyawan') {
+            if (JabatanClassifier::isEmployeeLike(auth()->user()->jabatan)) {
                 $data = $data->where('reimbursement.id_user', auth()->user()->id);
             }
 
             if (!empty($request->first) && !empty($request->last)) {
-                $first = $request->first;
-                $last = $request->last;
-                $tahun = date("Y");
-                $from = $tahun . '-' . $first . '-01';
-                $to = $tahun . '-' . $last . '-30';
-
-                $data = $data->whereBetween('reimbursement.created_at', [$from, $to]);
+                $data = $data->whereBetween('reimbursement.created_at', MonthRange::between($request->first, $request->last));
             }
 
             $data = $data->orderBy('reimbursement.id', 'DESC');
             return datatables()
                 ->of($data)
                 ->addColumn('action', function ($data) {
+                    $button = '';
                     if ($data->status == 0) {
                         $button = '<button" class="edit view btn btn-secondary  btn-sm">PENDING</button>';
                     } elseif ($data->status == 1) {
@@ -629,9 +628,11 @@ class ReimbursementController extends Controller
         DB::beginTransaction();
 
         try {
+            EvidenceUploadGuard::assertComplete($request);
+
             $data = [
                 "id_user" => auth()->user()->id,
-                "no_reimbursement" => "UUPD-REIMBURSE-00" . (Reimbursement::count() + 1),
+                "no_reimbursement" => "PENDING",
                 "mengetahui_op" => "-",
                 "mengetahui_finance" => "-",
                 "mengetahui_owner" => "-",
@@ -643,6 +644,7 @@ class ReimbursementController extends Controller
             ];
 
             $data = Reimbursement::create($data);
+            $data->update(['no_reimbursement' => "UUPD-REIMBURSE-00" . $data->id]);
             ActivityLogger::log(
                 'reimbursement',
                 'create',
@@ -687,18 +689,15 @@ class ReimbursementController extends Controller
             return redirect()
                 ->back()
                 ->with(['success' => 'Reimbursement Berhasil Diajukan']);
-        } catch (\Exception $e) {
-            dd($e->getMessage() . " at line " . $e->getLine());
+        } catch (\Illuminate\Validation\ValidationException $e) {
             DB::rollback();
-            return redirect()
-                ->back()
-                ->withErrors(['Error ' . $e->getMessage()]);
+            return redirect()->back()->withInput()->withErrors($e->validator);
         } catch (\Throwable $e) {
-            dd($e->getMessage() . " at line " . $e->getLine());
-
             DB::rollback();
+            \Log::error('Reimbursement store failed', ['message' => $e->getMessage(), 'line' => $e->getLine(), 'user_id' => auth()->id()]);
             return redirect()
                 ->back()
+                ->withInput()
                 ->withErrors(['Error ' . $e->getMessage()]);
         }
     }
@@ -711,8 +710,7 @@ class ReimbursementController extends Controller
      */
     public function show($id)
     {
-        //
-        $data = Reimbursement::find($id);
+        $data = ClaimAccess::findViewableOrAbort($id);
 
         return view('reimbursement.detail', [
             'data' => $data,
@@ -756,22 +754,14 @@ class ReimbursementController extends Controller
     function approve(Request $requset, $id)
     {
         $data = Reimbursement::find($id);
-        
-        $cek_type  = DB::select( "SELECT reimbursement_type FROM reimbursement WHERE id=?", [$id])['0']->reimbursement_type;
-        
-        if($cek_type==1) {
-            $direct = "/reimbursement-driver/";
-        } else if($cek_type==2) {
-            $direct = "/reimbursement-travel/";
-        } else {
-            $direct = "/reimbursement-entertaiment/";
-        }
-        
         if (!$data) {
             return redirect()
                 ->back()
                 ->withErrors(['Reimbursement tidak ditemukan']);
         }
+
+        $cek_type = (int) $data->reimbursement_type;
+        $direct = $this->resolveDetailPath($cek_type);
 
         $approver = auth()->user();
         $isSuperadmin = in_array($approver->jabatan, ['superadmin', 'admin'], true);
@@ -779,6 +769,9 @@ class ReimbursementController extends Controller
             return redirect()
                 ->back()
                 ->withErrors(['Anda tidak dapat menyetujui atau menolak pengajuan reimbursement yang Anda buat sendiri.']);
+        }
+        if (ApprovalStep::isStale($requset, $data)) {
+            return redirect()->back()->withErrors([ApprovalStep::STALE_MESSAGE]);
         }
         $nama_approval = ucfirst($approver->name);
         $applicantName = $data->applicantDisplayName();
@@ -801,18 +794,69 @@ class ReimbursementController extends Controller
             ($approver->jabatan == 'Direktur Operasional' && $approver->isHeadDeptApproverForSubmitter((int) $data->id_user))
             || $isSuperadmin
         )) {
-            $processed = true;
-            $data->update([
+            $processed = ApprovalStep::move($data, [
                 'status' => 1,
                 'mengetahui_op' => $approver->name,
             ]);
+            if (!$processed) {
+                return redirect()->back()->withErrors([ApprovalStep::STALE_MESSAGE]);
+            }
 
             $user = \App\User::where('id', $data->id_user)->first();
-            $curl = \Curl::to('https://api.fonnte.com/send')
-                ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                ->withData([
-                    'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                    'message' =>
+            if ($user) {
+                FonnteMessenger::send($user->phoneNumber,
+                    "Hai *" .
+                    $user->name .
+                    "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
+                    $data->no_reimbursement .
+                    "* sebesar *Rp " .
+                    number_format($data->nominal_pengajuan, 0, ',', '.') .
+                    "* telah diterima oleh *" .
+                    $nama_approval .
+                    " (".$level.")* .\n\nSaat ini sedang menunggu Proses Verifikasi oleh HR GA.\n\nTerima kasih.
+                           \n\nKlik untuk melihat detail pengajuan : " .
+                    url(''.$direct.'' . $data->id)
+                );
+            }
+
+            $hr_ga = DB::select("SELECT * FROM users WHERE jabatan='Finance'");
+
+            foreach($hr_ga as $row) {
+
+                FonnteMessenger::send($row->phoneNumber,
+                    "Hai *" .
+                    $row->name .
+                    "*,\n\nPengajuan reimbursement nama *" .
+                    $applicantName .
+                    "* dengan nomor *" .
+                    $data->no_reimbursement .
+                    "* sebesar *Rp " .
+                    number_format($data->nominal_pengajuan, 0, ',', '.') .
+                    "* telah diterima oleh Head Department.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.\n\nTerima kasih.
+                             \n\nKlik untuk melihat detail pengajuan : " .
+                    url(''.$direct.'' . $data->id)
+                );
+
+            }
+
+            
+        } elseif ($data->status == 1 && in_array($approver->jabatan, ['Finance', 'HR', 'HR GA', 'superadmin', 'admin'], true)) {
+            $processed = ApprovalStep::move($data, [
+                'status' => 2,
+                'mengetahui_finance' => $approver->name,
+            ]);
+            if (!$processed) {
+                return redirect()->back()->withErrors([ApprovalStep::STALE_MESSAGE]);
+            }
+
+            if ((int) $cek_type === 1) {
+                app(DriverReimbursementController::class)->notifyDriverHrGaApproved($data->fresh(), $nama_approval);
+            } else {
+                $nextRole = in_array((int) $cek_type, [2, 3], true) ? 'Finance Supervisor' : 'Owner';
+                $nextLabel = $nextRole === 'Owner' ? 'Finance' : $nextRole;
+                $user = \App\User::where('id', $data->id_user)->first();
+                if ($user) {
+                    FonnteMessenger::send($user->phoneNumber,
                         "Hai *" .
                         $user->name .
                         "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
@@ -821,127 +865,59 @@ class ReimbursementController extends Controller
                         number_format($data->nominal_pengajuan, 0, ',', '.') .
                         "* telah diterima oleh *" .
                         $nama_approval .
-                        " (".$level.")* .\n\nSaat ini sedang menunggu Proses Verifikasi oleh HR GA.\n\nTerima kasih.
+                        " (".$level.")* .\n\n" .
+                        ReimbursementWaMessage::waitingVerificationBy($nextLabel) .
+                        "\n\nTerima kasih.
                            \n\nKlik untuk melihat detail pengajuan : " .
-                        url(''.$direct.'' . $data->id),
-                ])
-                ->post();
+                        url(''.$direct.'' . $data->id)
+                    );
+                }
 
-            $hr_ga = DB::select("SELECT * FROM users WHERE jabatan='Finance'");
-
-            foreach($hr_ga as $row) {
-
-                $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($row->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $row->name .
-                            "*,\n\nPengajuan reimbursement nama *" .
-                            $applicantName .
-                            "* dengan nomor *" .
-                            $data->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($data->nominal_pengajuan, 0, ',', '.') .
-                            "* telah diterima oleh Head Department.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.\n\nTerima kasih.
-                             \n\nKlik untuk melihat detail pengajuan : " .
-                            url(''.$direct.'' . $data->id),
-                    ])
-                    ->post();
-
-            }
-
-            
-        } elseif ($data->status == 1 && in_array($approver->jabatan, ['Finance', 'HR', 'HR GA', 'superadmin', 'admin'], true)) {
-            $processed = true;
-            $data->update([
-                'status' => 2,
-                'mengetahui_finance' => $approver->name,
-            ]);
-
-            if ((int) $cek_type === 1) {
-                app(DriverReimbursementController::class)->notifyDriverHrGaApproved($data->fresh(), $nama_approval);
-            } else {
-                $user = \App\User::where('id', $data->id_user)->first();
-                $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $user->name .
-                            "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                            $data->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($data->nominal_pengajuan, 0, ',', '.') .
-                            "* telah diterima oleh *" .
-                            $nama_approval .
-                            " (".$level.")* .\n\n" .
-                            ReimbursementWaMessage::waitingVerificationBy('Finance Supervisor') .
-                            "\n\nTerima kasih.
-                           \n\nKlik untuk melihat detail pengajuan : " .
-                            url(''.$direct.'' . $data->id),
-                    ])
-                    ->post();
-
-                $nextApprovers = in_array((int) $cek_type, [2, 3], true)
-                    ? DB::select("SELECT * FROM users WHERE jabatan='Finance Supervisor'")
-                    : DB::select("SELECT * FROM users WHERE jabatan='Owner'");
-
-                foreach ($nextApprovers as $row) {
+                foreach (User::where('jabatan', $nextRole)->get() as $row) {
                     if (empty($row->phoneNumber)) {
                         continue;
                     }
-                    $curl = \Curl::to('https://api.fonnte.com/send')
-                        ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                        ->withData([
-                            'target' => FonnteMessenger::normalizePhone($row->phoneNumber),
-                            'message' =>
-                                "Hai *" .
-                                $row->name .
-                                "*,\n\nPengajuan reimbursement nama *" .
-                                $applicantName .
-                                "* dengan nomor *" .
-                                $data->no_reimbursement .
-                                "* sebesar *Rp " .
-                                number_format($data->nominal_pengajuan, 0, ',', '.') .
-                                "* telah diterima oleh HR GA.\n\n" .
-                                ReimbursementWaMessage::waitingYourVerification('Finance Supervisor') .
-                                "\n\nTerima kasih.
+                    FonnteMessenger::send($row->phoneNumber,
+                        "Hai *" .
+                        $row->name .
+                        "*,\n\nPengajuan reimbursement nama *" .
+                        $applicantName .
+                        "* dengan nomor *" .
+                        $data->no_reimbursement .
+                        "* sebesar *Rp " .
+                        number_format($data->nominal_pengajuan, 0, ',', '.') .
+                        "* telah diterima oleh HR GA.\n\n" .
+                        ReimbursementWaMessage::waitingYourVerification($nextLabel) .
+                        "\n\nTerima kasih.
                              \n\nKlik untuk melihat detail pengajuan : " .
-                                url(''.$direct.'' . $data->id),
-                        ])
-                        ->post();
+                        url(''.$direct.'' . $data->id)
+                    );
                 }
             }
         } elseif ((int) $data->status === 2 && in_array((int) $cek_type, [1, 2, 3], true) && $approver->jabatan === 'Finance Supervisor') {
-            $processed = true;
-            $data->update([
+            $processed = ApprovalStep::move($data, [
                 'status' => 11,
                 'menyetujui_finance_supervisor' => $approver->name,
             ]);
+            if (!$processed) {
+                return redirect()->back()->withErrors([ApprovalStep::STALE_MESSAGE]);
+            }
 
             $user = \App\User::where('id', $data->id_user)->first();
             if ($user && $user->phoneNumber) {
-                $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $user->name .
-                            "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                            $data->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($data->nominal_pengajuan, 0, ',', '.') .
-                            "* telah disetujui oleh *" .
-                            $nama_approval .
-                            " (Finance Supervisor)*.\n\nSaat ini menunggu verifikasi Finance Manager sebelum proses settlement.\n\nTerima kasih.
+                FonnteMessenger::send($user->phoneNumber,
+                    "Hai *" .
+                    $user->name .
+                    "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
+                    $data->no_reimbursement .
+                    "* sebesar *Rp " .
+                    number_format($data->nominal_pengajuan, 0, ',', '.') .
+                    "* telah disetujui oleh *" .
+                    $nama_approval .
+                    " (Finance Supervisor)*.\n\nSaat ini menunggu verifikasi Finance Manager sebelum proses settlement.\n\nTerima kasih.
                 \n\nKlik untuk melihat detail pengajuan : " .
-                            url(''.$direct.'' . $data->id),
-                    ])
-                    ->post();
+                    url(''.$direct.'' . $data->id)
+                );
             }
 
             $financeManagers = User::financeManagerNotificationRecipients();
@@ -949,52 +925,44 @@ class ReimbursementController extends Controller
                 if (empty($row->phoneNumber)) {
                     continue;
                 }
-                $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($row->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $row->name .
-                            "*,\n\nPengajuan reimbursement nama *" .
-                            $applicantName .
-                            "* dengan nomor *" .
-                            $data->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($data->nominal_pengajuan, 0, ',', '.') .
-                            "* telah disetujui Finance Supervisor.\n\nMenunggu verifikasi Anda sebelum proses settlement.\n\nTerima kasih.
+                FonnteMessenger::send($row->phoneNumber,
+                    "Hai *" .
+                    $row->name .
+                    "*,\n\nPengajuan reimbursement nama *" .
+                    $applicantName .
+                    "* dengan nomor *" .
+                    $data->no_reimbursement .
+                    "* sebesar *Rp " .
+                    number_format($data->nominal_pengajuan, 0, ',', '.') .
+                    "* telah disetujui Finance Supervisor.\n\nMenunggu verifikasi Anda sebelum proses settlement.\n\nTerima kasih.
                              \n\nKlik untuk melihat detail pengajuan : " .
-                            url(''.$direct.'' . $data->id),
-                    ])
-                    ->post();
+                    url(''.$direct.'' . $data->id)
+                );
             }
-        } elseif ((int) $data->status === 2 && in_array((int) $cek_type, [1, 2, 3], true) && in_array($approver->jabatan, ['Owner', 'superadmin', 'admin'], true)) {
-            $processed = true;
-            $data->update([
+        } elseif ((int) $data->status === 2 && in_array($approver->jabatan, ['Owner', 'superadmin', 'admin'], true)) {
+            $processed = ApprovalStep::move($data, [
                 'status' => 3,
                 'mengetahui_owner' => $approver->name,
             ]);
+            if (!$processed) {
+                return redirect()->back()->withErrors([ApprovalStep::STALE_MESSAGE]);
+            }
 
             $user = \App\User::where('id', $data->id_user)->first();
             if ($user && $user->phoneNumber) {
-                $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $user->name .
-                            "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                            $data->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($data->nominal_pengajuan, 0, ',', '.') .
-                            "* telah disetujui oleh *" .
-                            $nama_approval .
-                            " (".$level.")*.\n\nSaat ini sedang menunggu Proses Pencairan oleh Finance.\n\nTerima kasih.
+                FonnteMessenger::send($user->phoneNumber,
+                    "Hai *" .
+                    $user->name .
+                    "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
+                    $data->no_reimbursement .
+                    "* sebesar *Rp " .
+                    number_format($data->nominal_pengajuan, 0, ',', '.') .
+                    "* telah disetujui oleh *" .
+                    $nama_approval .
+                    " (".$level.")*.\n\nSaat ini sedang menunggu Proses Pencairan oleh Finance.\n\nTerima kasih.
                 \n\nKlik untuk melihat detail pengajuan : " .
-                            url(''.$direct.'' . $data->id),
-                    ])
-                    ->post();
+                    url(''.$direct.'' . $data->id)
+                );
             }
 
             $finance = DB::select("SELECT * FROM users WHERE jabatan='Owner'");
@@ -1002,52 +970,44 @@ class ReimbursementController extends Controller
                 if (empty($row->phoneNumber)) {
                     continue;
                 }
-                $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($row->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $row->name .
-                            "*,\n\nPengajuan reimbursement nama *" .
-                            $applicantName .
-                            "* dengan nomor *" .
-                            $data->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($data->nominal_pengajuan, 0, ',', '.') .
-                            "* telah disetujui oleh Finance.\n\nSilahkan lakukan proses Pencairan\n\nTerima kasih.
+                FonnteMessenger::send($row->phoneNumber,
+                    "Hai *" .
+                    $row->name .
+                    "*,\n\nPengajuan reimbursement nama *" .
+                    $applicantName .
+                    "* dengan nomor *" .
+                    $data->no_reimbursement .
+                    "* sebesar *Rp " .
+                    number_format($data->nominal_pengajuan, 0, ',', '.') .
+                    "* telah disetujui oleh Finance.\n\nSilahkan lakukan proses Pencairan\n\nTerima kasih.
                              \n\nKlik untuk melihat detail pengajuan : " .
-                            url(''.$direct.'' . $data->id),
-                    ])
-                    ->post();
+                    url(''.$direct.'' . $data->id)
+                );
             }
         } elseif ((int) $data->status === 11 && in_array((int) $cek_type, [1, 2, 3], true) && in_array($approver->jabatan, ['Finance Manager', 'Owner', 'superadmin', 'admin'], true)) {
-            $processed = true;
-            $data->update([
+            $processed = ApprovalStep::move($data, [
                 'status' => 3,
                 'mengetahui_owner' => $approver->name,
             ]);
+            if (!$processed) {
+                return redirect()->back()->withErrors([ApprovalStep::STALE_MESSAGE]);
+            }
 
             $user = \App\User::where('id', $data->id_user)->first();
             if ($user && $user->phoneNumber) {
-                $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $user->name .
-                            "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                            $data->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($data->nominal_pengajuan, 0, ',', '.') .
-                            "* telah disetujui oleh *" .
-                            $nama_approval .
-                            " (".$level.")*.\n\nSaat ini sedang menunggu Proses Pencairan oleh Finance.\n\nTerima kasih.
+                FonnteMessenger::send($user->phoneNumber,
+                    "Hai *" .
+                    $user->name .
+                    "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
+                    $data->no_reimbursement .
+                    "* sebesar *Rp " .
+                    number_format($data->nominal_pengajuan, 0, ',', '.') .
+                    "* telah disetujui oleh *" .
+                    $nama_approval .
+                    " (".$level.")*.\n\nSaat ini sedang menunggu Proses Pencairan oleh Finance.\n\nTerima kasih.
                 \n\nKlik untuk melihat detail pengajuan : " .
-                            url(''.$direct.'' . $data->id),
-                    ])
-                    ->post();
+                    url(''.$direct.'' . $data->id)
+                );
             }
 
             $finance = DB::select("SELECT * FROM users WHERE jabatan='Owner'");
@@ -1055,24 +1015,19 @@ class ReimbursementController extends Controller
                 if (empty($row->phoneNumber)) {
                     continue;
                 }
-                $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($row->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $row->name .
-                            "*,\n\nPengajuan reimbursement nama *" .
-                            $applicantName .
-                            "* dengan nomor *" .
-                            $data->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($data->nominal_pengajuan, 0, ',', '.') .
-                            "* telah disetujui oleh Finance Manager.\n\nSaat ini sedang menunggu proses pencairan.\n\nTerima kasih.
+                FonnteMessenger::send($row->phoneNumber,
+                    "Hai *" .
+                    $row->name .
+                    "*,\n\nPengajuan reimbursement nama *" .
+                    $applicantName .
+                    "* dengan nomor *" .
+                    $data->no_reimbursement .
+                    "* sebesar *Rp " .
+                    number_format($data->nominal_pengajuan, 0, ',', '.') .
+                    "* telah disetujui oleh Finance Manager.\n\nSaat ini sedang menunggu proses pencairan.\n\nTerima kasih.
                              \n\nKlik untuk melihat detail pengajuan : " .
-                            url(''.$direct.'' . $data->id),
-                    ])
-                    ->post();
+                    url(''.$direct.'' . $data->id)
+                );
             }
         }
         if ($processed) {
@@ -1096,24 +1051,15 @@ class ReimbursementController extends Controller
     }
 
     function reject(Request $request, $id)
-    {        
-        
+    {
         $data = Reimbursement::find($id);
-        $cek_type  = DB::select( "SELECT reimbursement_type FROM reimbursement WHERE id=?", [$id])['0']->reimbursement_type;
-        
-        if($cek_type==1) {
-            $direct = "/reimbursement-driver/";
-        } else if($cek_type==2) {
-            $direct = "/reimbursement-travel/";
-        } else {
-            $direct = "/reimbursement-entertaiment/";
-        }
-
         if (!$data) {
             return redirect()
                 ->back()
                 ->withErrors(['Reimbursement tidak ditemukan']);
         }
+
+        $direct = $this->resolveDetailPath($data->reimbursement_type);
 
         if ((int) auth()->id() === (int) $data->id_user && !in_array(auth()->user()->jabatan, ['superadmin', 'admin'], true)) {
             return redirect()
@@ -1129,13 +1075,19 @@ class ReimbursementController extends Controller
                 ->back()
                 ->withErrors(['Anda bukan Head Department yang ditunjuk untuk pengajuan ini.']);
         }
-        
+        if (!ApprovalStep::canProcess($user, $data)) {
+            return redirect()
+                ->back()
+                ->withErrors(['Tidak dapat menolak klaim: periksa peran Anda dan status klaim.']);
+        }
 
-        $data->update([
+        if (ApprovalStep::isStale($request, $data) || !ApprovalStep::move($data, [
             'status' => 9,
             'reject_reason' => $request->reason,
             'reject_by' => $user->id,
-        ]);
+        ])) {
+            return redirect()->back()->withErrors([ApprovalStep::STALE_MESSAGE]);
+        }
         ActivityLogger::log(
             $this->resolveReimbursementModule($data->reimbursement_type),
             'reject',
@@ -1160,24 +1112,21 @@ class ReimbursementController extends Controller
         }
 
         $user = \App\User::where('id', $data->id_user)->first();
-        $curl = \Curl::to('https://api.fonnte.com/send')
-            ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-            ->withData([
-                'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                'message' =>
-                    "Hai *" .
-                    $user->name .
-                    "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                    $data->no_reimbursement .
-                    "* sebesar *Rp " .
-                    number_format($data->nominal_pengajuan, 0, ',', '.') .
-                    "* telah ditolak oleh *" .
-                    $nama_penolak .
-                    " (".$level.")* .\n\nSilahkan cek kembali pengajuan Anda untuk lebih detail.\n\nTerima kasih.
+        if ($user) {
+            FonnteMessenger::send($user->phoneNumber,
+                "Hai *" .
+                $user->name .
+                "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
+                $data->no_reimbursement .
+                "* sebesar *Rp " .
+                number_format($data->nominal_pengajuan, 0, ',', '.') .
+                "* telah ditolak oleh *" .
+                $nama_penolak .
+                " (".$level.")* .\n\nSilahkan cek kembali pengajuan Anda untuk lebih detail.\n\nTerima kasih.
 \n\nKlik untuk melihat detail pengajuan : " .
-                    url(''.$direct.'' . $data->id),
-            ])
-            ->post();
+                url(''.$direct.'' . $data->id)
+            );
+        }
 
        
         return redirect()
@@ -1234,9 +1183,9 @@ class ReimbursementController extends Controller
                 ->withErrors(['Klaim ini sudah memiliki data pencairan/sinkronisasi Accurate. Lakukan Reset Settlement terlebih dahulu.']);
         }
 
-        DB::transaction(function () use ($data, $target) {
-            $data->update(['status' => $target] + ApprovalRollback::columnsToReset($target));
-        });
+        if (!ApprovalStep::move($data, ['status' => $target] + ApprovalRollback::columnsToReset($target))) {
+            return redirect()->back()->withErrors([ApprovalStep::STALE_MESSAGE]);
+        }
 
         ActivityLogger::log(
             $this->resolveReimbursementModule($data->reimbursement_type),
@@ -1321,7 +1270,7 @@ class ReimbursementController extends Controller
                 return User::where('jabatan', 'Finance')->get();
 
             case ApprovalRollback::STATUS_PENDING_FINANCE_SUPERVISOR:
-                return User::where('jabatan', in_array((int) $data->reimbursement_type, [2, 3], true) ? 'Finance Supervisor' : 'Owner')->get();
+                return User::where('jabatan', in_array((int) $data->reimbursement_type, [1, 2, 3], true) ? 'Finance Supervisor' : 'Owner')->get();
 
             case ApprovalRollback::STATUS_PENDING_FINANCE_MANAGER:
                 return User::financeManagerNotificationRecipients();
@@ -1337,6 +1286,9 @@ class ReimbursementController extends Controller
         }
         if ((int) $type === 2) {
             return '/reimbursement-travel/';
+        }
+        if ((int) $type === 4) {
+            return '/reimbursement-medical/';
         }
 
         return '/reimbursement-entertaiment/';

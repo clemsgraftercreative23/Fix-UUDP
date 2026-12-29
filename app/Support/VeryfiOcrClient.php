@@ -25,9 +25,9 @@ use Illuminate\Support\Facades\Log;
  * These were confirmed against Veryfi's own docs while wiring this up, but
  * Veryfi's exact response shape can vary a little by account/API version --
  * if extraction starts silently coming back empty after this goes live,
- * log a real `raw` response once (see the `raw` key in extract()'s return)
- * and re-check field names against it before assuming the receipt itself
- * was unreadable.
+ * inspect a real `raw` response locally (see the `raw` key in extract()'s
+ * return) and re-check field names against it before assuming the receipt
+ * itself was unreadable. Do not log it: it holds the full receipt.
  */
 class VeryfiOcrClient implements OcrClientInterface
 {
@@ -82,7 +82,7 @@ class VeryfiOcrClient implements OcrClientInterface
                 ->post();
 
             if (!is_array($decoded)) {
-                Log::warning('Veryfi OCR: non-JSON response', ['response' => $decoded]);
+                Log::warning('Veryfi OCR: non-JSON response');
                 return $this->failure('Invalid response from OCR service');
             }
 
@@ -97,20 +97,9 @@ class VeryfiOcrClient implements OcrClientInterface
                 $message = isset($decoded['error'])
                     ? (is_array($decoded['error']) ? ($decoded['error']['message'] ?? 'OCR API error') : (string) $decoded['error'])
                     : (string) ($decoded['message'] ?? 'OCR API error');
-                Log::warning('Veryfi OCR: API error', ['error' => $message, 'raw' => $decoded]);
+                Log::warning('Veryfi OCR: API error', ['error' => $message]);
                 return array_merge($this->failure($message), ['raw' => $decoded]);
             }
-
-            // TEMPORARY diagnostic: field names below (vendor.name,
-            // invoice_number, total, currency_code) were guessed from
-            // Veryfi's docs, not a real response, and the first live test
-            // (Sep 22 2026) came back with merchant/amount/currency/invoice
-            // all empty -- only `date` extracted correctly. Logging the full
-            // raw response here (once, on every successful call) until the
-            // real field names are confirmed and this mapping is fixed, then
-            // this Log::info call should be removed or dropped to a lower
-            // frequency (it will contain the receipt's OCR'd text/amounts).
-            Log::info('Veryfi OCR: raw response (temporary diagnostic)', ['raw' => $decoded]);
 
             $vendorName = $this->nullableString(
                 data_get($decoded, 'vendor.name')

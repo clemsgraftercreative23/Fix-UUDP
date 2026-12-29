@@ -75,7 +75,13 @@ class Handler extends ExceptionHandler
                 return response()->json(['message' => $message], 413);
             }
 
-            return redirect()->back()->withErrors([$message]);
+            // Terjadi sebelum session dimulai, jadi withErrors() tidak pernah sampai ke halaman berikutnya.
+            // history.back() juga mempertahankan isian form yang sudah diketik.
+            return response(
+                '<!DOCTYPE html><meta charset="utf-8"><title>Upload terlalu besar</title><p>' . e($message) . '</p>'
+                . '<script>alert(' . json_encode($message) . ');history.back();</script>',
+                413
+            );
         }
 
         return parent::render($request, $exception);

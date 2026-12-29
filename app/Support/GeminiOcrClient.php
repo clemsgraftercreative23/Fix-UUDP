@@ -142,7 +142,7 @@ PROMPT;
                 ->post();
 
             if (!is_array($decoded)) {
-                Log::warning('Gemini OCR: non-JSON response', ['response' => $decoded]);
+                Log::warning('Gemini OCR: non-JSON response');
                 return $this->failure('Invalid response from OCR service');
             }
 
@@ -154,13 +154,13 @@ PROMPT;
 
             $content = $decoded['candidates'][0]['content']['parts'][0]['text'] ?? null;
             if (!is_string($content) || $content === '') {
-                Log::warning('Gemini OCR: empty content in response', ['decoded' => $decoded]);
+                Log::warning('Gemini OCR: empty content in response', ['finish_reason' => $decoded['candidates'][0]['finishReason'] ?? null]);
                 return $this->failure('OCR service returned no content');
             }
 
             $extracted = $this->extractJsonObject($content);
             if ($extracted === null) {
-                Log::warning('Gemini OCR: could not parse JSON from model reply', ['content' => $content]);
+                Log::warning('Gemini OCR: could not parse JSON from model reply', ['content_length' => strlen($content)]);
                 return $this->failure('Could not parse OCR result');
             }
 

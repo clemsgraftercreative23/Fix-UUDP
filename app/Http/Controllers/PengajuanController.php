@@ -12,6 +12,9 @@ use Auth;
 use App\Support\ActivityLogger;
 use App\Support\FonnteMessenger;
 
+use App\Support\JabatanClassifier;
+use App\Support\MonthRange;
+use Illuminate\Http\Exceptions\HttpResponseException;
 // use \Yajra\Datatables\Datatables;
 
 class PengajuanController extends Controller
@@ -41,7 +44,7 @@ class PengajuanController extends Controller
             $jabatan = Auth::user()->jabatan;
             $id_user = Auth::user()->id;
 
-                if($jabatan == 'karyawan'){
+                if(JabatanClassifier::isEmployeeLike($jabatan)){
                   $data = DB::table('pengajuan')
                   ->join('master_project','pengajuan.id_project','master_project.id')
                   ->select('pengajuan.*','master_project.nama','master_project.no_project','master_project.keterangan')
@@ -50,9 +53,7 @@ class PengajuanController extends Controller
                               {
                                   $first = $request->first;
                                   $last = $request->last;
-                                  $tahun = date("Y");
-                                  $from = $tahun.'-'.$first.'-01';
-                                  $to = $tahun.'-'.$last.'-30';
+                                  list($from, $to) = MonthRange::between($first, $last);
 
                                 $data = $data->whereBetween('pengajuan.created_at',[$from,$to]);
 
@@ -96,9 +97,7 @@ class PengajuanController extends Controller
                               {
                                   $first = $request->first;
                                   $last = $request->last;
-                                  $tahun = date("Y");
-                                  $from = $tahun.'-'.$first.'-01';
-                                  $to = $tahun.'-'.$last.'-30';
+                                  list($from, $to) = MonthRange::between($first, $last);
 
                                 $data = $data->whereBetween('pengajuan.created_at',[$from,$to]);
 
@@ -133,9 +132,7 @@ class PengajuanController extends Controller
                               {
                                   $first = $request->first;
                                   $last = $request->last;
-                                  $tahun = date("Y");
-                                  $from = $tahun.'-'.$first.'-01';
-                                  $to = $tahun.'-'.$last.'-30';
+                                  list($from, $to) = MonthRange::between($first, $last);
 
                                 $data = $data->whereBetween('pengajuan.created_at',[$from,$to]);
 
@@ -181,9 +178,7 @@ class PengajuanController extends Controller
                               {
                                   $first = $request->first;
                                   $last = $request->last;
-                                  $tahun = date("Y");
-                                  $from = $tahun.'-'.$first.'-01';
-                                  $to = $tahun.'-'.$last.'-30';
+                                  list($from, $to) = MonthRange::between($first, $last);
 
                                 $data = $data->whereBetween('pengajuan.created_at',[$from,$to]);
 
@@ -228,9 +223,7 @@ class PengajuanController extends Controller
                               {
                                   $first = $request->first;
                                   $last = $request->last;
-                                  $tahun = date("Y");
-                                  $from = $tahun.'-'.$first.'-01';
-                                  $to = $tahun.'-'.$last.'-30';
+                                  list($from, $to) = MonthRange::between($first, $last);
 
                                 $data = $data->whereBetween('pengajuan.created_at',[$from,$to]);
 
@@ -275,9 +268,7 @@ class PengajuanController extends Controller
                               {
                                   $first = $request->first;
                                   $last = $request->last;
-                                  $tahun = date("Y");
-                                  $from = $tahun.'-'.$first.'-01';
-                                  $to = $tahun.'-'.$last.'-30';
+                                  list($from, $to) = MonthRange::between($first, $last);
 
                                 $data = $data->whereBetween('pengajuan.created_at',[$from,$to]);
 
@@ -336,9 +327,7 @@ class PengajuanController extends Controller
                      {
                          $first = $request->first;
                          $last = $request->last;
-                         $tahun = date("Y");
-                         $from = $tahun.'-'.$first.'-01';
-                         $to = $tahun.'-'.$last.'-30';
+                         list($from, $to) = MonthRange::between($first, $last);
 
                       $data = $data->whereBetween('pengajuan.created_at',[$from,$to]);
 
@@ -384,8 +373,18 @@ class PengajuanController extends Controller
         return json_encode($states);
       }
 
+      private function abortUnlessViewable($id)
+      {
+          abort_if(
+              JabatanClassifier::isEmployeeLike(Auth::user()->jabatan)
+              && !Pengajuan::whereKey($id)->where('id_user', Auth::id())->exists(),
+              403
+          );
+      }
+
       public function edit($id)
       {
+          $this->abortUnlessViewable($id);
           if(request()->ajax())
           {
               $data = DB::table("pengajuan")
@@ -399,6 +398,7 @@ class PengajuanController extends Controller
       }
 
       public function detail($id){
+        $this->abortUnlessViewable($id);
         $data = DB::table("list_pengajuan")
         ->join('master_kelompok_kegiatan','list_pengajuan.id_kelompok','master_kelompok_kegiatan.id_kelompok')
         ->join('master_daftar_rencana','list_pengajuan.id_daftar','master_daftar_rencana.id_daftar')
@@ -458,335 +458,222 @@ class PengajuanController extends Controller
       }
 
       public function deletetmp($id_proyek, $id_kelompok, $id_daftar, $list, $unik){
-//// cek limit dengan id yg sama
-        $c = DB::table("tmp_pengajuan")
-        ->where("id_proyek",$id_proyek)
-        ->where("id_kelompok",$id_kelompok)
-        ->where("id_daftar",$id_daftar)
-        ->where("kd_list",$list)
-        ->orderBy("id","DESC")
-        ->pluck('limit');
-// cek limit terakhir berdasarkan ID
-        $x = DB::table("tmp_pengajuan")
-        ->where("kd_unik",$unik)
-        ->orderBy("id","DESC")
-        ->pluck('id');
-
-        $f = DB::table("tmp_pengajuan")
-        ->where("kd_unik",$unik)
-        ->orderBy("id","DESC")
-        ->pluck('limit');
-
-        $d = count($c);
-        if($x[0] != null){
-        if($d > 1){
-          // $fy = $c[1]+$f[0];
-          // $form_data = array(
-          //     'nominal_awal'        =>  $fy,
-          // );
-          // Tmp::whereId($x)->update($form_data);
-          $x = DB::table("tmp_pengajuan")
-          ->where("kd_unik",$unik)
-          ->orderBy("id","DESC")
-          ->pluck('id');
-          Tmp::find($x[0])->delete();
-
-
-        }else {
-          $x = DB::table("tmp_pengajuan")
-          ->where("kd_unik",$unik)
-          ->orderBy("id","DESC")
-          ->pluck('id');
-
-          Tmp::find($x[0])->delete();
-
-        }
-      }
-
-      return response()->json(['success' => 'Data is successfully updated']);
-
-      }
-
-      public function update(request $request){
-        $nama= Auth::user()->name;
-        $nominal_pengajuan = preg_replace('/\D/','',$request->total_pengajuan);
-
-        $data = Pengajuan::where('id',$request->id_pengajuan)->first();
-        
-        if($data->status == 0) {
-
-          $form_data = array(
-              'nominal_pengajuan'    =>  $nominal_pengajuan,
-              'status'               =>  1,
-              'menyetujui_op'        =>  $nama
-  
-  
-          );
-          Pengajuan::whereId($request->id_pengajuan)->update($form_data);
-        }
-        $date = date('Y-m-d H:i:s');
-        $id_user= Auth::user()->name;
-        DB::insert('insert into notif (data, created_at, created_by) values (?, ?, ?)', ['Nominal Pengajuan Telah Di Perbaharui dan Disetujui Head Department Senilai '.$nominal_pengajuan, $date, $id_user]);
-       
-        $pengajuan = $request->id_list;
-        for($i = 0; $i < count($pengajuan); $i++)
-          {
-            $d = $request->nominal_pengajuan[$i];
-            $nom = preg_replace('/\D/','',$d);
-
-
-            $form_date = array(
-                'nominal_pengajuan'        =>  $nom
-            );
-            Listpengajuan::whereId($request->id_list[$i])->update($form_date);
-
-          }
-
-                
-        $dt = Pengajuan::find($request->id_pengajuan);
-        ActivityLogger::log(
-          'pengajuan',
-          'update',
-          'Pengajuan diperbaharui dan disetujui Head Department',
-          $dt ? $dt->no_pengajuan : null,
-          'pengajuan',
-          $request->id_pengajuan,
-          ['status' => 1]
-        );
-        $user = \App\User::where('id',$dt->id_user)->first();
-        FonnteMessenger::send($user->phoneNumber, "Hai *".$user->name."*,\n\nPengajuan Anda dengan *".$dt->no_pengajuan."* sebesar *Rp ".number_format($dt->nominal_pengajuan,0,',','.')."* telah diterima Head Department.\n\nSaat ini sedang menunggu Proses Verifikasi oleh Finance.\n\nTerima kasih.
-\n\nKlik untuk melihat detail pengajuan : ".url('/pengajuan'), ['channel' => 'pengajuan_approve_headdept_submitter']);
-
-        $dirops = \App\User::where('jabatan','Finance')->get();
-
-        foreach ($dirops as $value) {
-          FonnteMessenger::send($value->phoneNumber, "Hai *".$value->name."*,\n\nPengajuan dengan *".$dt->no_pengajuan."* sebesar *Rp ".number_format($dt->nominal_pengajuan,0,',','.')."* telah diterima.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.\n\nTerima kasih.
-\n\nKlik untuk melihat detail pengajuan : ".url('/pengajuan'), ['channel' => 'pengajuan_approve_headdept_finance']);
+        $terakhir = Tmp::where('kd_unik', $unik)->orderBy('id', 'DESC')->first();
+        if ($terakhir) {
+          $terakhir->delete();
         }
 
         return response()->json(['success' => 'Data is successfully updated']);
+      }
 
+      /**
+       * Pindahkan pengajuan satu tahap. Jabatan dicek di server (tombol di layar bukan pengaman),
+       * dan status hanya berubah kalau masih di tahap $from, sehingga klik ganda / lompat tahap ditolak.
+       */
+      private function approveStep(Request $request, array $roles, $from, array $data, callable $afterMove = null)
+      {
+        abort_unless(JabatanClassifier::hasRole(Auth::user()->jabatan, $roles), 403, 'Anda tidak berhak memproses tahap ini.');
+
+        return DB::transaction(function () use ($request, $from, $data, $afterMove) {
+          $moved = Pengajuan::whereKey($request->id_pengajuan)->where('status', (string) $from)->update($data);
+          if (!$moved) {
+            $this->fail('Pengajuan ini sudah diproses atau belum sampai di tahap Anda. Silakan muat ulang halaman.');
+          }
+          if ($afterMove) {
+            $afterMove();
+          }
+
+          return Pengajuan::find($request->id_pengajuan);
+        });
+      }
+
+      private function fail($message)
+      {
+        throw new HttpResponseException(response()->json(['errors' => [$message]], 422));
+      }
+
+      /** "1.500.000" atau "1.500.000,00" -> 1500000 */
+      private function parseRupiah($value): int
+      {
+        return (int) preg_replace('/\D/', '', explode(',', (string) $value)[0]);
+      }
+
+      private function addNotif($text)
+      {
+        DB::insert('insert into notif (data, created_at, created_by) values (?, ?, ?)', [$text, date('Y-m-d H:i:s'), Auth::user()->name]);
+      }
+
+      private function notify($users, $dt, $subject, $text, $channel)
+      {
+        foreach ($users as $user) {
+          if (!$user) {
+            continue;
+          }
+          FonnteMessenger::send($user->phoneNumber, "Hai *".$user->name."*,\n\n".$subject." dengan *".$dt->no_pengajuan."* sebesar *Rp ".number_format($dt->nominal_pengajuan,0,',','.')."* ".$text."\n\nTerima kasih.\n\nKlik untuk melihat detail pengajuan : ".url('/pengajuan'), ['channel' => $channel]);
+        }
+      }
+
+      public function update(request $request){
+        $lines = [];
+        foreach ((array) $request->id_list as $i => $idList) {
+          $lines[(int) $idList] = $this->parseRupiah($request->nominal_pengajuan[$i] ?? 0);
+        }
+        // Total dihitung dari rincian, bukan dari angka yang dikirim browser.
+        $total = $lines ? array_sum($lines) : $this->parseRupiah($request->total_pengajuan);
+        if ($total <= 0) {
+          $this->fail('Nominal pengajuan harus lebih dari 0.');
+        }
+
+        $dt = $this->approveStep($request, ['Direktur Operasional'], 0, [
+          'nominal_pengajuan' => $total,
+          'status' => 1,
+          'menyetujui_op' => Auth::user()->name,
+        ], function () use ($request, $lines, $total) {
+          foreach ($lines as $idList => $nominal) {
+            Listpengajuan::whereId($idList)->where('id_pengajuan', $request->id_pengajuan)->update(['nominal_pengajuan' => $nominal]);
+          }
+          $this->addNotif('Nominal Pengajuan Telah Di Perbaharui dan Disetujui Head Department Senilai '.$total);
+        });
+
+        ActivityLogger::log('pengajuan', 'update', 'Pengajuan diperbaharui dan disetujui Head Department', $dt->no_pengajuan, 'pengajuan', $dt->id, ['status' => 1]);
+        $this->notify([\App\User::find($dt->id_user)], $dt, 'Pengajuan Anda', "telah diterima Head Department.\n\nSaat ini sedang menunggu Proses Verifikasi oleh Finance.", 'pengajuan_approve_headdept_submitter');
+        $this->notify(\App\User::where('jabatan','Finance')->get(), $dt, 'Pengajuan', "telah diterima.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.", 'pengajuan_approve_headdept_finance');
+
+        return response()->json(['success' => 'Data is successfully updated']);
       }
 
       public function approvefinace(request $request){
-        $nama= Auth::user()->name;
-
         $financeSupervisor = \App\User::where('jabatan','Finance Supervisor')->get();
         if($financeSupervisor->isEmpty()){
           return response()->json(['errors' => ['Belum ada user dengan role Finance Supervisor. Approval tidak dapat dilanjutkan.']], 422);
         }
 
-          $form_data = array(
-              'status'        =>  2,
-              'menyetujui'        =>  $nama
-  
-  
-          );
-          Pengajuan::whereId($request->id_pengajuan)->update($form_data);
+        $dt = $this->approveStep($request, ['Finance'], 1, ['status' => 2, 'menyetujui' => Auth::user()->name]);
+        $this->addNotif('Pengajuan Telah Disetujui Oleh Finance dengan ID '.$dt->no_pengajuan);
 
-        $c = DB::table("pengajuan")
-            ->where('id',$request->id_pengajuan)
-            ->pluck('no_pengajuan');
-        $date = date('Y-m-d H:i:s');
-        $id_user= Auth::user()->name;
-        DB::insert('insert into notif (data, created_at, created_by) values (?, ?, ?)', ['Pengajuan Telah Disetujui Oleh Finance dengan ID '.$c[0], $date, $id_user]);
+        ActivityLogger::log('pengajuan', 'approve', 'Pengajuan disetujui Finance', $dt->no_pengajuan, 'pengajuan', $dt->id, ['status' => 2]);
+        $this->notify([\App\User::find($dt->id_user)], $dt, 'Pengajuan Anda', "telah diterima oleh HR GA.\n\nSaat ini sedang menunggu Proses Verifikasi Finance Supervisor.", 'pengajuan_approve_finance_submitter');
+        $this->notify($financeSupervisor, $dt, 'Pengajuan', "telah diterima oleh HR GA.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.", 'pengajuan_approve_finance_supervisor');
 
-        
-        $dt = Pengajuan::find($request->id_pengajuan);
-        ActivityLogger::log(
-          'pengajuan',
-          'approve',
-          'Pengajuan disetujui Finance',
-          $dt ? $dt->no_pengajuan : null,
-          'pengajuan',
-          $request->id_pengajuan,
-          ['status' => 2]
-        );
-        $user = \App\User::where('id',$dt->id_user)->first();
-        FonnteMessenger::send($user->phoneNumber, "Hai *".$user->name."*,\n\nPengajuan Anda dengan *".$dt->no_pengajuan."* sebesar *Rp ".number_format($dt->nominal_pengajuan,0,',','.')."* telah diterima oleh HR GA.\n\nSaat ini sedang menunggu Proses Verifikasi Finance Supervisor.\n\nTerima kasih.
-\n\nKlik untuk melihat detail pengajuan : ".url('/pengajuan'), ['channel' => 'pengajuan_approve_finance_submitter']);
-
-        $dirops = $financeSupervisor;
-
-        foreach ($dirops as $value) {
-          FonnteMessenger::send($value->phoneNumber, "Hai *".$value->name."*,\n\nPengajuan dengan *".$dt->no_pengajuan."* sebesar *Rp ".number_format($dt->nominal_pengajuan,0,',','.')."* telah diterima oleh HR GA.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.\n\nTerima kasih.
-\n\nKlik untuk melihat detail pengajuan : ".url('/pengajuan'), ['channel' => 'pengajuan_approve_finance_supervisor']);
-        }
         return response()->json(['success' => 'Data is successfully updated']);
-
       }
 
       public function approvefinancesupervisor(request $request){
-        $nama= Auth::user()->name;
-
         $financeManager = \App\User::where('jabatan','Owner')->get();
         if($financeManager->isEmpty()){
           return response()->json(['errors' => ['Belum ada user dengan role Finance Manager (Owner). Approval tidak dapat dilanjutkan.']], 422);
         }
 
-        $form_data = array(
-            'status'        =>  3
-        );
-        Pengajuan::whereId($request->id_pengajuan)->update($form_data);
+        $dt = $this->approveStep($request, ['Finance Supervisor'], 2, ['status' => 3]);
+        $this->addNotif('Pengajuan Telah Disetujui Oleh Finance Supervisor dengan ID '.$dt->no_pengajuan);
 
-        $date = date('Y-m-d H:i:s');
-        $c = DB::table("pengajuan")
-            ->where('id',$request->id_pengajuan)
-            ->pluck('no_pengajuan');
-        $id_user= Auth::user()->name;
-        DB::insert('insert into notif (data, created_at, created_by) values (?, ?, ?)', ['Pengajuan Telah Disetujui Oleh Finance Supervisor dengan ID '.$c[0], $date, $id_user]);
-
-        $dt = Pengajuan::find($request->id_pengajuan);
-        ActivityLogger::log(
-          'pengajuan',
-          'approve',
-          'Pengajuan disetujui Finance Supervisor',
-          $dt ? $dt->no_pengajuan : null,
-          'pengajuan',
-          $request->id_pengajuan,
-          ['status' => 3]
-        );
-        $user = \App\User::where('id',$dt->id_user)->first();
-        FonnteMessenger::send($user->phoneNumber, "Hai *".$user->name."*,\n\nPengajuan Anda dengan *".$dt->no_pengajuan."* sebesar *Rp ".number_format($dt->nominal_pengajuan,0,',','.')."* telah diterima oleh Finance Supervisor.\n\nSaat ini sedang menunggu Proses Verifikasi Finance Manager.\n\nTerima kasih.
-\n\nKlik untuk melihat detail pengajuan : ".url('/pengajuan'), ['channel' => 'pengajuan_approve_financesupervisor_submitter']);
-
-        foreach ($financeManager as $value) {
-          FonnteMessenger::send($value->phoneNumber, "Hai *".$value->name."*,\n\nPengajuan dengan *".$dt->no_pengajuan."* sebesar *Rp ".number_format($dt->nominal_pengajuan,0,',','.')."* telah diterima oleh Finance Supervisor.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.\n\nTerima kasih.
-\n\nKlik untuk melihat detail pengajuan : ".url('/pengajuan'), ['channel' => 'pengajuan_approve_financesupervisor_manager']);
-        }
+        ActivityLogger::log('pengajuan', 'approve', 'Pengajuan disetujui Finance Supervisor', $dt->no_pengajuan, 'pengajuan', $dt->id, ['status' => 3]);
+        $this->notify([\App\User::find($dt->id_user)], $dt, 'Pengajuan Anda', "telah diterima oleh Finance Supervisor.\n\nSaat ini sedang menunggu Proses Verifikasi Finance Manager.", 'pengajuan_approve_financesupervisor_submitter');
+        $this->notify($financeManager, $dt, 'Pengajuan', "telah diterima oleh Finance Supervisor.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.", 'pengajuan_approve_financesupervisor_manager');
 
         return response()->json(['success' => 'Data is successfully updated']);
       }
 
       public function approveowner(request $request){
-        $nama= Auth::user()->name;
+        $nama = Auth::user()->name;
 
-        $form_data = array(
-            'status'        =>  4,
-            'mengetahui'        =>  $nama
+        $termin = [];
+        foreach ((array) $request->nominal_termin as $i => $persen) {
+          // Kosong berarti dibayar penuh (placeholder di form: 100).
+          $termin[] = ['nominal' => $persen === null || $persen === '' ? 100 : (float) $persen, 'date' => $request->date[$i] ?? null];
+        }
+        $persen = array_column($termin, 'nominal');
+        if (!$termin || min($persen) <= 0 || array_sum($persen) > 100) {
+          $this->fail('Persentase termin harus lebih dari 0 dan totalnya tidak boleh melebihi 100%.');
+        }
 
-
-        );
-        Pengajuan::whereId($request->id_pengajuan)->update($form_data);
-        $date = date('Y-m-d H:i:s');
-        $c = DB::table("pengajuan")
-            ->where('id',$request->id_pengajuan)
-            ->pluck('no_pengajuan');
-            $id_user= Auth::user()->name;
-
-        DB::insert('insert into notif (data, created_at, created_by) values (?, ?, ?)', ['Pengajuan Telah Disetujui Oleh Owner dengan ID '.$c[0], $date, $id_user]);
-
-        $hitung = count($request->nominal_termin);
-
-        for ($i=0; $i < $hitung; $i++) {
-          if ($request->nominal_termin[$i] == '') {
-            $nominal = 100;
-          }else {
-            $nominal = $request->nominal_termin[$i];
+        $dt = $this->approveStep($request, ['Owner'], 3, ['status' => 4, 'mengetahui' => $nama], function () use ($request, $termin, $nama) {
+          foreach ($termin as $row) {
+            $tsd = new Pencairan;
+            $tsd->id_pengajuan = $request->id_pengajuan;
+            $tsd->nominal = $row['nominal'];
+            $tsd->date = $row['date'];
+            $tsd->status = 0;
+            $tsd->created_by = $nama;
+            $tsd->save();
           }
-          $tsd = new Pencairan;
-          $tsd->id_pengajuan = $request->id_pengajuan;
-          $tsd->nominal = $nominal;
-          $tsd->date = $request->date[$i];
-          $tsd->status = 0;
-          $tsd->created_by = $nama;
-          $tsd->save();
-        }
- 
-        $dt = Pengajuan::find($request->id_pengajuan);
-        ActivityLogger::log(
-          'pengajuan',
-          'approve',
-          'Pengajuan disetujui Owner',
-          $dt ? $dt->no_pengajuan : null,
-          'pengajuan',
-          $request->id_pengajuan,
-          ['status' => 4]
-        );
-        $user = \App\User::where('id',$dt->id_user)->first();
-        FonnteMessenger::send($user->phoneNumber, "Hai *".$user->name."*,\n\nPengajuan Anda dengan *".$dt->no_pengajuan."* sebesar *Rp ".number_format($dt->nominal_pengajuan,0,',','.')."* telah diterima oleh Finance.\n\nSaat ini sedang menunggu Proses Pencairan Finance.\n\nTerima kasih.
-\n\nKlik untuk melihat detail pengajuan : ".url('/pengajuan'), ['channel' => 'pengajuan_approve_owner_submitter']);
+        });
+        $this->addNotif('Pengajuan Telah Disetujui Oleh Owner dengan ID '.$dt->no_pengajuan);
 
-        $dirops = \App\User::where('jabatan','Finance')->get();
+        ActivityLogger::log('pengajuan', 'approve', 'Pengajuan disetujui Owner', $dt->no_pengajuan, 'pengajuan', $dt->id, ['status' => 4]);
+        $this->notify([\App\User::find($dt->id_user)], $dt, 'Pengajuan Anda', "telah diterima oleh Finance.\n\nSaat ini sedang menunggu Proses Pencairan Finance.", 'pengajuan_approve_owner_submitter');
+        $this->notify(\App\User::where('jabatan','Finance')->get(), $dt, 'Pengajuan', "telah diterima Direktur Utama.\n\nSilahkan lanjutkan proses pencairan.", 'pengajuan_approve_owner_finance');
 
-        foreach ($dirops as $value) {
-          FonnteMessenger::send($value->phoneNumber, "Hai *".$value->name."*,\n\nPengajuan dengan *".$dt->no_pengajuan."* sebesar *Rp ".number_format($dt->nominal_pengajuan,0,',','.')."* telah diterima Direktur Utama.\n\nSilahkan lanjutkan proses pencairan.\n\nTerima kasih.
-\n\nKlik untuk melihat detail pengajuan : ".url('/pengajuan'), ['channel' => 'pengajuan_approve_owner_finance']);
-        }
         return response()->json(['success' => 'Data is successfully updated']);
-
       }
 
+      /**
+       * Nomor dibuat server dengan project terkunci. Dulu dihitung di browser saat project dipilih,
+       * jadi dua orang yang membuka form bersamaan mendapat nomor yang sama.
+       */
+      private function nextNoPengajuan($idProject): string
+      {
+        $project = DB::table('master_project')->where('id', $idProject)->lockForUpdate()->first();
+        if (!$project) {
+          $this->fail('Project tidak ditemukan.');
+        }
+
+        $urut = DB::table('pengajuan')->where('id_project', $idProject)->count();
+        do {
+          $nomor = 'UUDP.'.$project->no_project.'.000'.$urut++;
+        } while (DB::table('pengajuan')->where('no_pengajuan', $nomor)->exists());
+
+        return $nomor;
+      }
 
       public function store(request $request){
-        $id_user = Auth::user()->id;
         $nama = Auth::user()->name;
-        $cek =  DB::table('pengajuan')
-        ->max('id');
 
-        $nominal_pengajuan = preg_replace('/\D/','',$request->total_pengajuan);
-
-
-        $cek_hasil = $cek+1;
-
-        $kitabs = new Pengajuan;
-        $kitabs->id = $cek_hasil;
-        $kitabs->no_pengajuan = $request->no_pengajuan;
-        $kitabs->id_project = $request->id_project;
-        $kitabs->id_user = $id_user;
-        $kitabs->nominal_pengajuan = $nominal_pengajuan;
-        $kitabs->status = 0;
-        $kitabs->created_by = $nama;
-        $kitabs->save();
-
-        $date = date('Y-m-d H:i:s');
-        $id_user= Auth::user()->name;
-        DB::insert('insert into notif (data, created_at, created_by) values (?, ?, ?)', ['Telah Melakukan Pengajuan Dana Sebesar '.$nominal_pengajuan.' Dengan Nomor Pengajuan'.$request->no_pengajuan, $date, $id_user]);
-
-        $hitung = count($request->id_kelompok);
-
-        for ($i=0; $i < $hitung; $i++) {
-          $b = $request->id_budget[$i];
-          $c = $request->nominal_pengajuan[$i];
-          $limit = preg_replace('/\D/','',$b);
-          $nominal = preg_replace('/\D/','',$c);
-
-          $tsd = new Listpengajuan;
-          $tsd->id_pengajuan = $cek_hasil;
-          $tsd->id_kelompok = $request->id_kelompok[$i];
-          $tsd->id_daftar = $request->id_daftar[$i];
-          $tsd->limit = $limit;
-          $tsd->keterangan = $request->keterangan_pengajuan[$i];
-          $tsd->nominal_pengajuan = $nominal;
-          $tsd->created_by = $nama;
-          $tsd->save();
+        $lines = [];
+        foreach ((array) $request->id_kelompok as $i => $idKelompok) {
+          $lines[] = [
+            'id_kelompok' => $idKelompok,
+            'id_daftar' => $request->id_daftar[$i] ?? null,
+            'limit' => $this->parseRupiah($request->id_budget[$i] ?? 0),
+            'keterangan' => $request->keterangan_pengajuan[$i] ?? null,
+            'nominal_pengajuan' => $this->parseRupiah($request->nominal_pengajuan[$i] ?? 0),
+          ];
+        }
+        $total = array_sum(array_column($lines, 'nominal_pengajuan'));
+        if ($total <= 0) {
+          $this->fail('Rincian pengajuan wajib diisi dan nominalnya harus lebih dari 0.');
         }
 
-        $pengajuan = Pengajuan::find($cek_hasil);
-        ActivityLogger::log(
-          'pengajuan',
-          'create',
-          'Pengajuan baru dibuat',
-          $pengajuan ? $pengajuan->no_pengajuan : $request->no_pengajuan,
-          'pengajuan',
-          $cek_hasil,
-          ['status' => 0]
-        );
+        $pengajuan = DB::transaction(function () use ($request, $lines, $total, $nama) {
+          $kitabs = new Pengajuan;
+          $kitabs->no_pengajuan = $this->nextNoPengajuan($request->id_project);
+          $kitabs->id_project = $request->id_project;
+          $kitabs->id_user = Auth::id();
+          $kitabs->nominal_pengajuan = $total;
+          $kitabs->status = 0;
+          $kitabs->created_by = $nama;
+          $kitabs->save();
 
-        FonnteMessenger::send(auth()->user()->phoneNumber, "Hai *".auth()->user()->name."*,\n\nPengajuan Anda dengan *".$pengajuan->no_pengajuan."* sebesar *Rp ".number_format($pengajuan->nominal_pengajuan,0,',','.')."* telah diterima.\n\nSaat ini sedang menunggu Proses Verifikasi Head Department.\n\nTerima kasih.
-\n\nKlik untuk melihat detail pengajuan : ".url('/pengajuan'), ['channel' => 'pengajuan_store_submitter']);
+          foreach ($lines as $line) {
+            $tsd = new Listpengajuan;
+            $tsd->id_pengajuan = $kitabs->id;
+            foreach ($line as $kolom => $nilai) {
+              $tsd->$kolom = $nilai;
+            }
+            $tsd->created_by = $nama;
+            $tsd->save();
+          }
 
-        $dirops = \App\User::where('jabatan','Direktur Operasional')->get();
+          $this->addNotif('Telah Melakukan Pengajuan Dana Sebesar '.$total.' Dengan Nomor Pengajuan '.$kitabs->no_pengajuan);
 
-        foreach ($dirops as $value) {
-          FonnteMessenger::send($value->phoneNumber, "Hai *".$value->name."*,\n\nPengajuan dengan *".$pengajuan->no_pengajuan."* sebesar *Rp ".number_format($pengajuan->nominal_pengajuan,0,',','.')."* telah diterima.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.\n\nTerima kasih.
-\n\nKlik untuk melihat detail pengajuan : ".url('/pengajuan'), ['channel' => 'pengajuan_store_dirops']);
-        }
+          return $kitabs;
+        });
+
+        ActivityLogger::log('pengajuan', 'create', 'Pengajuan baru dibuat', $pengajuan->no_pengajuan, 'pengajuan', $pengajuan->id, ['status' => 0]);
+        $this->notify([Auth::user()], $pengajuan, 'Pengajuan Anda', "telah diterima.\n\nSaat ini sedang menunggu Proses Verifikasi Head Department.", 'pengajuan_store_submitter');
+        $this->notify(\App\User::where('jabatan','Direktur Operasional')->get(), $pengajuan, 'Pengajuan', "telah diterima.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.", 'pengajuan_store_dirops');
 
         return response()->json(['success' => 'Data Added successfully.']);
-
       }
-
-
 
 }

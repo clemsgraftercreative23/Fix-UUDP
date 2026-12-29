@@ -414,7 +414,7 @@
                                 </h5>
                                 @if($canManageTabs)
                                 <button v-if="reimburses.length > 1 && !data.travel_id" type="button" class="btn btn-outline-danger btn-sm" @click.stop="removeDay(i)" title="Remove this new day form"><i class="fa fa-trash"></i> Remove</button>
-                                <a v-else-if="reimburses.length > 1" class="btn btn-outline-danger btn-sm" :href="'{{ url('reimbursement-travel/delete-item/'.$data['0']->id) }}/' + data.travel_id" onclick="return confirm('Delete this day form and all its data?')" @click.stop title="Delete this day form"><i class="fa fa-trash"></i> Delete</a>
+                                <button v-else-if="reimburses.length > 1" type="submit" form="rt-delete-day-form" class="btn btn-outline-danger btn-sm" :formaction="'{{ url('reimbursement-travel/delete-item/'.$data['0']->id) }}/' + data.travel_id" onclick="return confirm('Delete this day form and all its data?')" @click.stop title="Delete this day form"><i class="fa fa-trash"></i> Delete</button>
                                 @endif
                             </div>
                             <input type="hidden" :name="'reimburse['+i+'][travel_id]'" :value="data.travel_id">
@@ -887,6 +887,8 @@
             <br />
             <br />
         </form>
+        {{-- Used by the per-day Delete buttons above (form/formaction): forms cannot be nested. --}}
+        <form id="rt-delete-day-form" method="POST">@csrf</form>
 
         <!-- Shared across every file chip -- read-only OCR Result for ONE
              specific file (Sep 2026 feedback: with several files per day, the
@@ -1631,36 +1633,14 @@ $(document).ready(function(){
             }
         },
         onExchangeRateFocus(idx, event) {
+            this.rateBeforeEdit = this.rates[idx] ? this.numericRate(this.rates[idx].rate) : 0;
             this.logExchangeRate('focus', idx, { domValue: event && event.target ? event.target.value : '' });
         },
         onExchangeRateInput(idx, event) {
             const raw = event && event.target ? event.target.value : '';
-            let v = String(raw).trim().replace(/\s/g, '');
-            if (!v) {
-                if (this.rates[idx]) this.$set(this.rates[idx], 'rate', '');
-                if (event && event.target) event.target.value = '';
-                this.logExchangeRate('input', idx, { raw: raw, display: '' });
-                return;
-            }
-            const lastC = v.lastIndexOf(',');
-            const lastD = v.lastIndexOf('.');
-            if (lastC > lastD) {
-                v = v.replace(/\./g, '').replace(',', '.');
-            } else {
-                v = v.replace(/,/g, '');
-            }
-            v = v.replace(/[^0-9.]/g, '');
-            const firstDot = v.indexOf('.');
-            if (firstDot !== -1) {
-                v = v.slice(0, firstDot + 1) + v.slice(firstDot + 1).replace(/\./g, '');
-            }
-            const parts = v.split('.');
-            let intPart = parts[0] || '';
-            let decPart = parts[1] || '';
-            if (decPart.length > 2) {
-                decPart = decPart.slice(0, 2);
-            }
-            const display = parts.length > 1 ? (intPart + '.' + decPart) : intPart;
+            // Keep both separators while typing: cutting decimals here turned 16.500
+            // into 16,50. onExchangeRateBlur() decides which one is the decimal.
+            const display = String(raw).replace(/[^0-9.,]/g, '');
             if (this.rates[idx]) {
                 this.$set(this.rates[idx], 'rate', display);
             }
@@ -1679,6 +1659,23 @@ $(document).ready(function(){
                 event.target.value = display;
             }
             this.logExchangeRate('blur', idx, { normalized: display });
+            if (this.rates[idx] && this.numericRate(display) !== this.rateBeforeEdit) {
+                this.recalculateForCurrency(this.rates[idx].code, this.numericRate(display));
+            }
+        },
+        /** A corrected rate also changes the allowance and IDR amounts already on the page -- the server stores them at the new rate. */
+        recalculateForCurrency(code, rate) {
+            this.reimburses.forEach((day, i) => {
+                const trip = this.trip_types.find(t => t.id == day.trip);
+                if (trip && trip.currency === code && rate > 0) {
+                    this.changeTrip(i);
+                }
+                (day.details || []).forEach((row, a) => {
+                    if (row.currency === code) {
+                        this.calculateTotal(i, a);
+                    }
+                });
+            });
         },
         syncRatesFromExchangeInputs() {
             const vm = this;

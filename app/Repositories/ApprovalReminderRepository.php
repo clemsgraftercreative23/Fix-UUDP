@@ -53,8 +53,15 @@ class ApprovalReminderRepository
         $stageChanged = $reminder->exists && $previousStage !== null && $previousStage !== $currentStage;
         $isNewCycle = !$reminder->exists || !$reminder->is_active || !$reminder->first_due_at || $stageChanged;
 
+        // Sudah diingatkan sampai batas waktu di tahap yang sama: jangan mulai lagi.
+        if ($isNewCycle && !$stageChanged && $reminder->stopped_reason === 'expired') {
+            return $reminder;
+        }
+
         if ($isNewCycle) {
-            $referenceAt = $stageChanged ? $now : Carbon::parse($reimbursement->created_at);
+            // Klaim baru dihitung dari saat diajukan (updated_at; draft bisa dibuat jauh sebelumnya).
+            // Tahap berikutnya dan pengajuan ulang dihitung dari sekarang.
+            $referenceAt = $reminder->exists ? $now : Carbon::parse($reimbursement->updated_at ?: $reimbursement->created_at);
             $reminder->first_due_at = $referenceAt->copy()->addMinutes($this->initialDelayMinutes());
             $reminder->next_send_at = $referenceAt->copy()->addMinutes($this->initialDelayMinutes());
             $reminder->expires_at = $referenceAt->copy()->addMinutes($this->maxDurationMinutes());
@@ -123,6 +130,20 @@ class ApprovalReminderRepository
         return $reminder;
     }
 
+    /**
+     * Klaim yang keluar dari antrian approval setelah reminder-nya expired: catat
+     * alasan sebenarnya, supaya kalau diajukan ulang siklusnya dimulai lagi.
+     */
+    public function closeExpiredForDecidedClaims(): void
+    {
+        ApprovalReminder::query()
+            ->where('workflow_code', self::WORKFLOW_CODE_REIMBURSEMENT)
+            ->where('is_active', false)
+            ->where('stopped_reason', 'expired')
+            ->whereIn('subject_id', Reimbursement::query()->whereNotIn('status', [0, 1, 2, 11])->select('id'))
+            ->update(['stopped_reason' => 'closed']);
+    }
+
     public function dueReminders(Carbon $now)
     {
         return ApprovalReminder::query()
@@ -173,14 +194,14 @@ class ApprovalReminderRepository
         return $log;
     }
 
-    public function markLogSent(ApprovalReminderLog $log, array $response, int $recipientCount): ApprovalReminderLog
+    public function markLogSent(ApprovalReminderLog $log, array $response, int $recipientCount, ?string $partialError = null): ApprovalReminderLog
     {
         $now = Carbon::now();
         $log->status = 'sent';
         $log->sent_at = $now;
         $log->provider_response = $response;
         $log->recipient_count = $recipientCount;
-        $log->error_message = null;
+        $log->error_message = $partialError;
         $log->save();
 
         return $log;

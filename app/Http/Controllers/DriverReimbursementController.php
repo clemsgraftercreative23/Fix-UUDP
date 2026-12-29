@@ -16,9 +16,16 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Schema;
 use App\Repositories\ApprovalReminderRepository;
 use App\Support\ActivityLogger;
+use App\Support\ApprovalRollback;
+use App\Support\ApprovalStep;
+use App\Support\ClaimAccess;
+use App\Support\EvidenceUploadGuard;
 use App\Support\FonnteMessenger;
+use App\Support\JabatanClassifier;
+use App\Support\ReimbursementDuplicateGuard;
 use App\Support\ReimbursementWaMessage;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 class DriverReimbursementController extends Controller
 {
@@ -334,7 +341,7 @@ class DriverReimbursementController extends Controller
      * receipt(s), carry forward / backfill when nothing fresh was uploaded,
      * then hard-block on a real duplicate.
      */
-    private function resolveDriverRowInvoiceNumber(Request $request, int $rowIndex, ?int $oldDetailId, ?string $manualInvoice): string
+    private function resolveDriverRowInvoiceNumber(Request $request, int $rowIndex, ?int $oldDetailId, ?string $manualInvoice, int $subtotal): string
     {
         if (!\App\AppSetting::isDriverOcrCheckEnabled()) {
             return \App\Support\DuplicateInvoiceChecker::normalizeNumber($manualInvoice ?? '');
@@ -345,10 +352,9 @@ class DriverReimbursementController extends Controller
             $oldDetailId
         );
         $this->guardAgainstDuplicateRowInvoice(
-            $oldDetailId,
             $extractedInvoice,
             (string) $request->date,
-            $request->total[$rowIndex] ?? ''
+            $subtotal
         );
 
         return $extractedInvoice;
@@ -402,38 +408,29 @@ class DriverReimbursementController extends Controller
     /**
      * Hard block on saving a cost-line row whose OCR-extracted No.
      * Invoice/Receipt number is already used elsewhere. Skips silently when
-     * OCR couldn't read a number (blank never blocks) or when re-saving a
-     * row leaves its own already-stored number unchanged.
+     * OCR couldn't read a number (blank never blocks). A row that keeps its
+     * stored number is checked too: a draft or a rejected claim does not
+     * reserve its receipt, so another claim may have used it since. The row's
+     * own old copy never matches -- it is already status 0 at this point.
      *
      * Checked by (invoice, submission date, nominal/subtotal) rather than
      * invoice number alone -- a duplicate is only flagged when tanggal + No
      * Invoice + Nominal ALL match (business decision, Sep 2026). See
      * ReimbursementDuplicateGuard::invoiceLineAlreadyUsed().
-     *
-     * @param mixed $amountRaw
      */
-    private function guardAgainstDuplicateRowInvoice(?int $excludeDetailId, string $normalizedInvoice, string $date, $amountRaw): void
+    private function guardAgainstDuplicateRowInvoice(string $normalizedInvoice, string $date, int $amount): void
     {
         if ($normalizedInvoice === '') {
             return;
         }
 
-        if ($excludeDetailId) {
-            $current = \App\Support\DuplicateInvoiceChecker::normalizeNumber(
-                (string) (DB::table('reimbursement_driver')->where('id', $excludeDetailId)->value('no_invoice') ?? '')
-            );
-            if ($normalizedInvoice === $current) {
-                return;
-            }
-        }
-
         $invoiceError = \App\Support\ReimbursementDuplicateGuard::rejectionMessageForInvoiceLine(
             $normalizedInvoice,
             $date,
-            \App\Support\ExchangeRateParser::parseFloat($amountRaw ?? '')
+            $amount
         );
         if ($invoiceError) {
-            throw \Illuminate\Validation\ValidationException::withMessages(['evidence' => [$invoiceError]]);
+            throw ValidationException::withMessages(['evidence' => [$invoiceError]]);
         }
     }
 
@@ -715,7 +712,7 @@ class DriverReimbursementController extends Controller
                 ->editColumn('no_reimbursement', function ($data) {
                     return $data->no_reimbursement;
                 })
-                ->rawColumns(['status_label', 'action', 'checkbox', 'nominal_pengajuan', 'payment_type'])
+                ->rawColumns(['status_label', 'action', 'checkbox', 'nominal_pengajuan'])
                 ->make(true);
         }
 
@@ -860,7 +857,7 @@ class DriverReimbursementController extends Controller
                 ->editColumn('no_reimbursement', function ($data) {
                     return "<a href='" . route('reimbursement-driver.show', $data->id) . "'>" . $data->no_reimbursement . "</a>";
                 })
-                ->rawColumns(['action', 'checkbox', 'nominal_pengajuan', 'payment_type', 'no_reimbursement'])
+                ->rawColumns(['action', 'checkbox', 'nominal_pengajuan', 'no_reimbursement'])
                 ->make(true);
         }
 
@@ -922,6 +919,8 @@ class DriverReimbursementController extends Controller
 
     public function getReimbursement($id)
     {
+        ClaimAccess::findViewableOrAbort($id, 1);
+
         $data = DB::select("SELECT * FROM reimbursement WHERE id=?", [$id]);
         $detail = DB::select("SELECT * FROM reimbursement_driver WHERE reimbursement_id=?", [$id]);
         $department = DB::select("SELECT * FROM departemen");
@@ -929,12 +928,73 @@ class DriverReimbursementController extends Controller
         return view('reimbursement-driver.popup', compact('data', 'detail', 'department'));
     }
 
+    /**
+     * Nominal tiap baris (toll, parking, gasoline, others, subtotal). Subtotal
+     * dihitung di sini: angka total dari browser bisa basi (mis. setelah baris
+     * dihapus) atau diubah, jadi tidak pernah dipakai.
+     *
+     * @return array<int, array<string, int>>
+     */
+    private function driverRowAmounts(Request $request): array
+    {
+        $rows = [];
+        foreach (array_keys((array) $request->input('toll', [])) as $i) {
+            foreach (['toll', 'parking', 'gasoline', 'others'] as $field) {
+                $rows[$i][$field] = (int) str_replace('.', '', (string) $request->input($field . '.' . $i));
+            }
+            $rows[$i]['subtotal'] = array_sum($rows[$i]);
+        }
+
+        if ($rows === []) {
+            throw ValidationException::withMessages(['toll' => ['Detail reimbursement wajib diisi minimal satu baris.']]);
+        }
+
+        return $rows;
+    }
+
+    /** Ganti semua baris detail klaim dengan isi form (baris & lampiran lama ikut lewat id_detail). */
+    private function saveDriverRows(Request $request, Reimbursement $data, array $rowAmounts): void
+    {
+        ReimbursementDriver::where('reimbursement_id', $data->id)->update(['status' => 0]);
+
+        foreach ($rowAmounts as $i => $amounts) {
+            // id_detail datang dari browser: hanya baris milik klaim ini yang diakui.
+            $old = ReimbursementDriver::where('reimbursement_id', $data->id)
+                ->where('id', (int) $request->input('id_detail.' . $i))
+                ->first();
+            $oldDetailId = $old ? (int) $old->id : 0;
+
+            $new = new ReimbursementDriver();
+            $new->reimbursement_id = $data->id;
+            $new->fill($amounts);
+            $new->payment_type = str_replace(".", "", $request->payment_type[$i] ?? '');
+            $new->remark = $request->remark[$i] ?? null;
+            $new->no_invoice = $this->resolveDriverRowInvoiceNumber($request, $i, $oldDetailId ?: null, $request->no_invoice[$i] ?? null, $amounts['subtotal']);
+            $new->evidence = '';
+            $new->status = 1;
+            $new->save();
+
+            $allAttachmentNames = $this->syncDriverAttachments(
+                $request,
+                $i,
+                (int) $data->id,
+                (int) $new->id,
+                $oldDetailId,
+                $old ? (string) $old->evidence : ''
+            );
+            $new->evidence = $allAttachmentNames[0] ?? '';
+            $new->save();
+        }
+
+        ReimbursementDriver::where('reimbursement_id', $data->id)->where('status', 0)->delete();
+    }
+
     public function store(Request $request)
     {
         // Same date is allowed twice for Driver -- e.g. a Cash settlement and a
         // separate BDC settlement on the same day -- as long as the payment
         // type(s) don't overlap with what's already submitted for that date.
-        $dateError = \App\Support\ReimbursementDuplicateGuard::rejectionMessageForDatePaymentTypes(
+        $dateError = ReimbursementDuplicateGuard::rejectionMessageForDatePaymentTypes(
             auth()->id(),
             (string) $request->date,
             (array) ($request->payment_type ?? [])
@@ -943,7 +1003,6 @@ class DriverReimbursementController extends Controller
             return redirect()->back()->withInput()->withErrors([$dateError]);
         }
 
-        DB::beginTransaction();
         if ($request->has('save') && !$request->has('save_draft')) {
             $status = 0;
             $notif = 'Reimbursement Successfully Submitted';
@@ -956,7 +1015,12 @@ class DriverReimbursementController extends Controller
                 ->withInput()
                 ->withErrors(['Tindakan tidak dikenali. Gunakan tombol Submit atau Draft.']);
         }
+
+        DB::beginTransaction();
         try {
+            EvidenceUploadGuard::assertComplete($request);
+            $rowAmounts = $this->driverRowAmounts($request);
+
             $data = [
                 "id_user" => auth()->user()->id,
                 "no_reimbursement" => "PENDING",
@@ -965,7 +1029,7 @@ class DriverReimbursementController extends Controller
                 "mengetahui_op" => "-",
                 "mengetahui_finance" => "-",
                 "mengetahui_owner" => "-",
-                "nominal_pengajuan" => str_replace(".", "", $request->total_pengajuan),
+                "nominal_pengajuan" => array_sum(array_column($rowAmounts, 'subtotal')),
                 "status" => $status,
                 "reimbursement_type" => 1,
                 "created_by" => auth()->user()->name,
@@ -983,25 +1047,7 @@ class DriverReimbursementController extends Controller
                 $data->id,
                 ['status' => $status]
             );
-            for ($i = 0; $i < count($request->toll); $i++) {
-                $payload = [
-                    'reimbursement_id' => $data->id,
-                    'toll' => isset($request->toll[$i]) ? str_replace(".", "", $request->toll[$i]) : 0,
-                    'gasoline' => isset($request->gasoline[$i]) ? str_replace(".", "", $request->gasoline[$i]) : 0,
-                    'parking' => isset($request->parking[$i]) ? str_replace(".", "", $request->parking[$i]) : 0,
-                    'others' => isset($request->others[$i]) ? str_replace(".", "", $request->others[$i]) : 0,
-                    'subtotal' => isset($request->total[$i]) ? str_replace(".", "", $request->total[$i]) : 0,
-                    'remark' => isset($request->remark[$i]) ? str_replace(".", "", $request->remark[$i]) : null,
-                    'payment_type' => isset($request->payment_type[$i]) ? str_replace(".", "", $request->payment_type[$i]) : null,
-                    'no_invoice' => $this->resolveDriverRowInvoiceNumber($request, $i, null, $request->no_invoice[$i] ?? null),
-                ];
-                $payload['evidence'] = '';
-                $dt = ReimbursementDriver::create($payload);
-
-                $allAttachmentNames = $this->syncDriverAttachments($request, $i, (int) $data->id, (int) $dt->id);
-                $dt->evidence = $allAttachmentNames[0] ?? '';
-                $dt->save();
-            }
+            $this->saveDriverRows($request, $data, $rowAmounts);
 
             $user = User::find($data->id_user);
 
@@ -1088,6 +1134,7 @@ class DriverReimbursementController extends Controller
         if (!$data) {
             abort(404, 'Data reimbursement driver tidak ditemukan.');
         }
+        abort_unless(ClaimAccess::canView(auth()->user(), $data), 403);
 
         $meng = '';
         $reim = [(object) $data->getAttributes()];
@@ -1130,332 +1177,122 @@ class DriverReimbursementController extends Controller
 
     public function update(Request $request, $id)
     {
-        $existing = $this->findDriverReimbursement((string) $id);
-        if (!$existing || !$this->driverInquiryEditAuthorized($existing)) {
+        return $this->updateApproval($request, $id);
+    }
+
+    public function updateApproval(Request $request, $id)
+    {
+        $data = $this->findDriverReimbursement((string) $id);
+        if (!$data || !$this->driverInquiryEditAuthorized($data)) {
             return redirect()->route('reimbursement-driver.show', $id)
                 ->withErrors(['Pengajuan ini tidak dapat diedit pada status saat ini.']);
         }
 
+        // id_user/created_by stay as the original submitter; an approver
+        // editing the claim must not take ownership of it.
+        $isOwner = (int) auth()->id() === (int) $data->id_user;
+        $isSubmit = $request->has('save') && !$request->has('save_draft');
+        if ($isOwner && !$isSubmit && !$request->has('save_draft')) {
+            return redirect()
+                ->back()
+                ->withErrors(['Tindakan tidak dikenali. Gunakan tombol Submit atau Draft.']);
+        }
+
         DB::beginTransaction();
         try {
-            // id_user/created_by stay as the original submitter; an approver
-            // editing the claim must not take ownership of it.
-            $payload = [
-                    // "no_reimbursement" => "UUDP-REIMBURSE-D-00".(Reimbursement::count()+1),
-                    "date" => $request->date,
-                    "reimbursement_department_id" => $request->reimbursement_department_id,
-                    "mengetahui_op" => "-",
-                    "mengetahui_finance" => "-",
-                    "mengetahui_owner" => "-",
-                    "nominal_pengajuan" => str_replace(".", "", $request->total_pengajuan),
-                    "status" => 0,
-                    "reimbursement_type" => 1,
-                    "remark" => $request->remark_parent,
-                ];
+            if (ApprovalStep::isStale($request, $data)) {
+                throw ValidationException::withMessages(['status' => [ApprovalStep::STALE_MESSAGE]]);
+            }
+            ApprovalStep::lockUnchanged($data);
+            EvidenceUploadGuard::assertComplete($request);
+            $rowAmounts = $this->driverRowAmounts($request);
 
-            $data = Reimbursement::find($id);
+            $payload = [
+                "date" => $request->date,
+                "reimbursement_department_id" => $request->reimbursement_department_id,
+                "nominal_pengajuan" => array_sum(array_column($rowAmounts, 'subtotal')),
+                "remark" => $request->remark_parent,
+            ];
+
+            if ($isOwner) {
+                // Draft/ditolak tidak memesan tanggalnya, jadi bisa sudah dipakai klaim lain.
+                $dateError = $isSubmit ? ReimbursementDuplicateGuard::rejectionMessageForDatePaymentTypes(
+                    (int) $data->id_user,
+                    (string) $request->date,
+                    (array) ($request->payment_type ?? []),
+                    (int) $data->id
+                ) : null;
+                if ($dateError) {
+                    throw ValidationException::withMessages(['date' => [$dateError]]);
+                }
+
+                // Pengajuan ulang mulai dari awal: tanda tangan putaran lama tidak berlaku lagi.
+                $payload += ['status' => $isSubmit ? 0 : 10] + ApprovalRollback::columnsToReset(0);
+                if ($isSubmit) {
+                    $payload += ['reject_reason' => null, 'reject_by' => null];
+                }
+            }
 
             $data->update($payload);
+
+            $isDraft = $isOwner && !$isSubmit;
+            $description = 'Reimbursement driver diperbaharui';
+            if ($isDraft) {
+                $description .= ' sebagai draft';
+            } elseif (!$isOwner) {
+                $description .= ' oleh approver';
+            }
             ActivityLogger::log(
                 'reimbursement-driver',
-                'update',
-                'Reimbursement driver diperbaharui',
+                $isDraft ? 'draft' : 'update',
+                $description,
                 $data->no_reimbursement,
                 'reimbursement',
                 $data->id,
                 ['status' => $data->status]
             );
 
-            DB::select("UPDATE reimbursement_driver SET status=0  WHERE reimbursement_id = ?", [$id]);
-
-            for ($i = 0; $i < count($request->toll); $i++) {
-                $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
-                    ? (int) $request->id_detail[$i]
-                    : 0;
-                $legacyEvidence = '';
-                if ($oldDetailId > 0) {
-                    $rowEv = DB::select("SELECT evidence FROM reimbursement_driver WHERE id='$oldDetailId'");
-                    $legacyEvidence = !empty($rowEv) ? ($rowEv[0]->evidence ?? '') : '';
-                }
-
-                $new = new ReimbursementDriver();
-                $new->reimbursement_id = $data->id;
-                $new->toll = str_replace(".", "", $request->toll[$i]);
-                $new->gasoline = str_replace(".", "", $request->gasoline[$i]);
-                $new->parking = str_replace(".", "", $request->parking[$i]);
-                $new->others = str_replace(".", "", $request->others[$i]);
-                $new->subtotal = str_replace(".", "", $request->total[$i]);
-                $new->payment_type = str_replace(".", "", $request->payment_type[$i]);
-                $new->remark = $request->remark[$i];
-                $new->no_invoice = $this->resolveDriverRowInvoiceNumber($request, $i, $oldDetailId > 0 ? $oldDetailId : null, $request->no_invoice[$i] ?? null);
-                $new->evidence = '';
-                $new->status = 1;
-                $new->save();
-
-                $allAttachmentNames = $this->syncDriverAttachments(
-                    $request,
-                    $i,
-                    (int) $data->id,
-                    (int) $new->id,
-                    $oldDetailId,
-                    $legacyEvidence
-                );
-                $new->evidence = $allAttachmentNames[0] ?? '';
-                $new->save();
-            }
-
-            $delete = DB::select("DELETE FROM reimbursement_driver WHERE reimbursement_id = ? AND status=0", [$id]);
-
-            $user = User::find($data->id_user);
+            $this->saveDriverRows($request, $data, $rowAmounts);
 
             DB::commit();
+        } catch (ValidationException $e) {
+            DB::rollBack();
+            return redirect()->back()->withErrors($e->validator)->withInput();
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            Log::error('Driver reimbursement update failed', [
+                'reimbursement_id' => $data->id,
+                'message' => $e->getMessage(),
+                'line' => $e->getLine(),
+                'user_id' => auth()->id(),
+            ]);
 
-            if ($user) {
-                $this->notifyDriverSubmission($data, $user, true);
-                $this->queueDriverApprovalReminder($data);
+            return redirect()
+                ->back()
+                ->withErrors(['Error ' . $e->getMessage()]);
+        }
+
+        if (!$isOwner) {
+            // Tombol Submit inquiry untuk verifikator: simpan perubahan lalu proses
+            // approval tahap yang sama dengan tombol "Approve" (WA + status).
+            if ($isSubmit) {
+                return app(ReimbursementController::class)->approve($request, $data->id);
             }
 
-            return redirect('reimbursement-driver')
-                ->with(['success' => 'Reimbursement Successfully Submitted']);
-        } catch (\Illuminate\Validation\ValidationException $e) {
-            DB::rollback();
-            return redirect()->back()->withErrors($e->validator)->withInput();
-        } catch (\Exception $e) {
-            // return var_dump($e);
-            dd($e->getMessage() . " at line " . $e->getLine());
-            DB::rollback();
             return redirect()
                 ->back()
-                ->withErrors(['Error ' . $e->getMessage()]);
-        } catch (\Throwable $e) {
-            // return var_dump($e);
-            dd($e->getMessage() . " at line " . $e->getLine());
-
-            DB::rollback();
-            return redirect()
-                ->back()
-                ->withErrors(['Error ' . $e->getMessage()]);
-        }
-    }
-
-    public function updateApproval(Request $request, $id)
-    {
-        $existing = $this->findDriverReimbursement((string) $id);
-        if (!$existing || !$this->driverInquiryEditAuthorized($existing)) {
-            return redirect()->route('reimbursement-driver.show', $id)
-                ->withErrors(['Pengajuan ini tidak dapat diedit pada status saat ini.']);
+                ->with(['success' => 'Reimbursement Successfully Updated']);
         }
 
-        DB::beginTransaction();
-      
-		$cek_iduser = DB::select("SELECT id_user FROM reimbursement WHERE id=?", [$id])['0']->id_user;
-        
-		if(auth()->user()->id == $cek_iduser) {
-
-          if ($request->has('save') && !$request->has('save_draft')) {
-            $status = 0;
-            $notif = 'Reimbursement Successfully Submitted';
-          } elseif ($request->has('save_draft')) {
-              $status = 10;
-              $notif = 'Reimbursement Successfully Saved as Draft';
-          } else {
-              return redirect()
-                  ->back()
-                  ->withErrors(['Tindakan tidak dikenali. Gunakan tombol Submit atau Draft.']);
-          }
-
-          $tollRows = $request->input('toll', []);
-          if (!is_array($tollRows) || count($tollRows) === 0) {
-              return redirect()
-                  ->back()
-                  ->withErrors(['Detail reimbursement wajib diisi minimal satu baris.']);
-          }
-
-          try {
-              $payload = [
-                  "date" => $request->date,
-                  "reimbursement_department_id" => $request->reimbursement_department_id,
-                  "nominal_pengajuan" => str_replace(".", "", $request->total_pengajuan),
-                  "remark" => $request->remark_parent,
-                  "status" => $status,
-              ];
-
-              $data = Reimbursement::find($id);
-
-              $data->update($payload);
-              ActivityLogger::log(
-                  'reimbursement-driver',
-                  $status == 10 ? 'draft' : 'update',
-                  $status == 10 ? 'Reimbursement driver diperbaharui sebagai draft' : 'Reimbursement driver diperbaharui',
-                  $data->no_reimbursement,
-                  'reimbursement',
-                  $data->id,
-                  ['status' => $status]
-              );
-
-              DB::select("UPDATE reimbursement_driver SET status=0  WHERE reimbursement_id = ?", [$id]);
-
-              for ($i = 0; $i < count($tollRows); $i++) {
-                  $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
-                      ? (int) $request->id_detail[$i]
-                      : 0;
-                  $legacyEvidence = '';
-                  if ($oldDetailId > 0) {
-                      $rowEv = DB::select("SELECT evidence FROM reimbursement_driver WHERE id='$oldDetailId'");
-                      $legacyEvidence = !empty($rowEv) ? ($rowEv[0]->evidence ?? '') : '';
-                  }
-
-                  $new = new ReimbursementDriver();
-                  $new->reimbursement_id = $data->id;
-                  $new->toll = str_replace(".", "", $request->toll[$i]);
-                  $new->gasoline = str_replace(".", "", $request->gasoline[$i]);
-                  $new->parking = str_replace(".", "", $request->parking[$i]);
-                  $new->others = str_replace(".", "", $request->others[$i]);
-                  $new->subtotal = str_replace(".", "", $request->total[$i]);
-                  $new->payment_type = str_replace(".", "", $request->payment_type[$i]);
-                  $new->remark = $request->remark[$i];
-                  $new->no_invoice = $this->resolveDriverRowInvoiceNumber($request, $i, $oldDetailId > 0 ? $oldDetailId : null, $request->no_invoice[$i] ?? null);
-                  $new->evidence = '';
-                  $new->status = 1;
-                  $new->save();
-
-                  $allAttachmentNames = $this->syncDriverAttachments(
-                      $request,
-                      $i,
-                      (int) $data->id,
-                      (int) $new->id,
-                      $oldDetailId,
-                      $legacyEvidence
-                  );
-                  $new->evidence = $allAttachmentNames[0] ?? '';
-                  $new->save();
-              }
-
-              $delete = DB::select("DELETE FROM reimbursement_driver WHERE reimbursement_id = ? AND status=0", [$id]);
-
-              DB::commit();
-
-              if ((int) $status === 0) {
-                  $user = User::find($data->id_user);
-                  if ($user) {
-                      $this->notifyDriverSubmission($data->fresh(), $user, true);
-                      $this->queueDriverApprovalReminder($data->fresh());
-                  }
-              }
-
-              return redirect()
-                  ->back()
-                  ->with(['success' => $notif]);
-          } catch (\Illuminate\Validation\ValidationException $e) {
-              DB::rollback();
-              return redirect()->back()->withErrors($e->validator)->withInput();
-          } catch (\Exception $e) {
-              DB::rollback();
-              return redirect()
-                  ->back()
-                  ->withErrors(['Error ' . $e->getMessage()]);
-          } catch (\Throwable $e) {
-              DB::rollback();
-              return redirect()
-                  ->back()
-                  ->withErrors(['Error ' . $e->getMessage()]);
-          }
-          
-        } else {
-          
-          try {
-              $payload = [
-                  "date" => $request->date,
-                  "reimbursement_department_id" => $request->reimbursement_department_id,
-                  "nominal_pengajuan" => str_replace(".", "", $request->total_pengajuan),
-                  "remark" => $request->remark_parent,
-              ];
-
-              $data = Reimbursement::find($id);
-
-              $data->update($payload);
-              ActivityLogger::log(
-                  'reimbursement-driver',
-                  'update',
-                  'Reimbursement driver diperbaharui oleh approver',
-                  $data->no_reimbursement,
-                  'reimbursement',
-                  $data->id,
-                  ['status' => $data->status]
-              );
-
-              DB::select("UPDATE reimbursement_driver SET status=0  WHERE reimbursement_id = ?", [$id]);
-
-              for ($i = 0; $i < count($request->toll); $i++) {
-                  $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
-                      ? (int) $request->id_detail[$i]
-                      : 0;
-                  $legacyEvidence = '';
-                  if ($oldDetailId > 0) {
-                      $rowEv = DB::select("SELECT evidence FROM reimbursement_driver WHERE id='$oldDetailId'");
-                      $legacyEvidence = !empty($rowEv) ? ($rowEv[0]->evidence ?? '') : '';
-                  }
-
-                  $new = new ReimbursementDriver();
-                  $new->reimbursement_id = $data->id;
-                  $new->toll = str_replace(".", "", $request->toll[$i]);
-                  $new->gasoline = str_replace(".", "", $request->gasoline[$i]);
-                  $new->parking = str_replace(".", "", $request->parking[$i]);
-                  $new->others = str_replace(".", "", $request->others[$i]);
-                  $new->subtotal = str_replace(".", "", $request->total[$i]);
-                  $new->payment_type = str_replace(".", "", $request->payment_type[$i]);
-                  $new->remark = $request->remark[$i];
-                  $new->no_invoice = $this->resolveDriverRowInvoiceNumber($request, $i, $oldDetailId > 0 ? $oldDetailId : null, $request->no_invoice[$i] ?? null);
-                  $new->evidence = '';
-                  $new->status = 1;
-                  $new->save();
-
-                  $allAttachmentNames = $this->syncDriverAttachments(
-                      $request,
-                      $i,
-                      (int) $data->id,
-                      (int) $new->id,
-                      $oldDetailId,
-                      $legacyEvidence
-                  );
-                  $new->evidence = $allAttachmentNames[0] ?? '';
-                  $new->save();
-              }
-
-              $delete = DB::select("DELETE FROM reimbursement_driver WHERE reimbursement_id = ? AND status=0", [$id]);
-
-              DB::commit();
-
-              // Tombol Submit inquiry untuk verifikator: simpan perubahan lalu proses
-              // approval tahap yang sama dengan tombol "Approve" (WA + status).
-              if ($request->has('save') && !$request->has('save_draft')) {
-                  return app(ReimbursementController::class)->approve($request, $id);
-              }
-
-              return redirect()
-                  ->back()
-                  ->with(['success' => 'Reimbursement Successfully Updated']);
-              } catch (\Illuminate\Validation\ValidationException $e) {
-                  DB::rollback();
-                  return redirect()->back()->withErrors($e->validator)->withInput();
-              } catch (\Exception $e) {
-                  // return var_dump($e);
-                  dd($e->getMessage() . " at line " . $e->getLine());
-                  DB::rollback();
-                  return redirect()
-                      ->back()
-                      ->withErrors(['Error ' . $e->getMessage()]);
-              } catch (\Throwable $e) {
-                  // return var_dump($e);
-                  dd($e->getMessage() . " at line " . $e->getLine());
-
-                  DB::rollback();
-                  return redirect()
-                      ->back()
-                      ->withErrors(['Error ' . $e->getMessage()]);
-              }
+        $user = $isSubmit ? User::find($data->id_user) : null;
+        if ($user) {
+            $this->notifyDriverSubmission($data->fresh(), $user, true);
+            $this->queueDriverApprovalReminder($data->fresh());
         }
-      
+
+        return redirect()
+            ->back()
+            ->with(['success' => $isSubmit ? 'Reimbursement Successfully Submitted' : 'Reimbursement Successfully Saved as Draft']);
     }
 
     function approve(Request $requset, $id)
@@ -1529,7 +1366,8 @@ class DriverReimbursementController extends Controller
         $jab = $user->jabatan;
         $isSuperadmin = in_array($jab, ['superadmin', 'admin'], true);
 
-        $rows = Reimbursement::whereIn('id', $idsArray)->get();
+        $rows = Reimbursement::whereIn('id', $idsArray)->where('reimbursement_type', 1)->get();
+        $idsArray = $rows->pluck('id')->all();
         if ($rows->isEmpty()) {
             return response()->json(['message' => 'Tidak ada data'], 422);
         }
@@ -1540,7 +1378,7 @@ class DriverReimbursementController extends Controller
         $status = $bulkStatus;
 
         $canBulk = ($bulkStatus === 0 && ($jab === 'Direktur Operasional' || $isSuperadmin))
-            || ($bulkStatus === 1 && ($jab === 'Finance' || $jab === 'HR GA' || $jab === 'Finance Supervisor' || $isSuperadmin))
+            || ($bulkStatus === 1 && ($jab === 'Finance' || $jab === 'HR GA' || $isSuperadmin))
             || ($bulkStatus === 2 && ($jab === 'Owner' || $jab === 'Finance Supervisor' || $isSuperadmin))
             || ($bulkStatus === 11 && ($jab === 'Finance Manager' || $jab === 'Owner' || $isSuperadmin))
             || ($bulkStatus === 3 && ($jab === 'Owner' || $isSuperadmin));
@@ -1573,7 +1411,7 @@ class DriverReimbursementController extends Controller
       	if ($bulkStatus === 0 && ($jab === 'Direktur Operasional' || $isSuperadmin)) {
             $status = 1;
             Reimbursement::whereIn('id', $idsArray)->where('status', 0)->update(['status' => $status, 'mengetahui_op' => $user->name]);
-        } else if ($bulkStatus === 1 && ($jab === 'Finance' || $jab === 'HR GA' || $jab === 'Finance Supervisor' || $isSuperadmin)) {
+        } else if ($bulkStatus === 1 && ($jab === 'Finance' || $jab === 'HR GA' || $isSuperadmin)) {
             $status = 2;
             Reimbursement::whereIn('id', $idsArray)->where('status', 1)->update(['status' => $status, 'mengetahui_finance' => $user->name]);
         } else if ($bulkStatus === 2 && $jab === 'Finance Supervisor') {
@@ -1614,49 +1452,39 @@ class DriverReimbursementController extends Controller
 
             if ($user && $user->phoneNumber) {
                 if ($bulkStatus === 0 && ($jab === 'Direktur Operasional' || $isSuperadmin)) {
-                    $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $row->created_by .
-                            "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                            $row->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($row->nominal_pengajuan, 0, ',', '.') .
-                            "* telah diterima oleh *" .
-                            auth()->user()->name  .
-                            " (Head Department)* .\n\nSaat ini sedang menunggu Proses Verifikasi oleh HR GA.\n\nTerima kasih.
+                    FonnteMessenger::send($user->phoneNumber,
+                        "Hai *" .
+                        $row->created_by .
+                        "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
+                        $row->no_reimbursement .
+                        "* sebesar *Rp " .
+                        number_format($row->nominal_pengajuan, 0, ',', '.') .
+                        "* telah diterima oleh *" .
+                        auth()->user()->name  .
+                        " (Head Department)* .\n\nSaat ini sedang menunggu Proses Verifikasi oleh HR GA.\n\nTerima kasih.
                                \n\nKlik untuk melihat detail pengajuan : " .
-                            url('/reimbursement-driver/' . $row->id),
-                    ])
-                    ->post();
+                        url('/reimbursement-driver/' . $row->id)
+                    );
 
                     $hr_ga = DB::select("SELECT * FROM users WHERE jabatan='Finance'");
 
                     foreach($hr_ga as $hr) {
 
-                        $curl = \Curl::to('https://api.fonnte.com/send')
-                            ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                            ->withData([
-                                'target' => FonnteMessenger::normalizePhone($hr->phoneNumber),
-                                'message' =>
-                                    "Hai *" .
-                                    $hr->name .
-                                    "*,\n\nPengajuan reimbursement nama *".$row->created_by."*  dengan nomor *" .
-                                    $row->no_reimbursement .
-                                    "* sebesar *Rp " .
-                                    number_format($row->nominal_pengajuan, 0, ',', '.') .
-                                    "* telah diterima oleh Head Department.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.\n\nTerima kasih.
+                        FonnteMessenger::send($hr->phoneNumber,
+                            "Hai *" .
+                            $hr->name .
+                            "*,\n\nPengajuan reimbursement nama *".$row->created_by."*  dengan nomor *" .
+                            $row->no_reimbursement .
+                            "* sebesar *Rp " .
+                            number_format($row->nominal_pengajuan, 0, ',', '.') .
+                            "* telah diterima oleh Head Department.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.\n\nTerima kasih.
                                      \n\nKlik untuk melihat detail pengajuan : " .
-                                    url('/reimbursement-driver/' . $row->id),
-                            ])
-                            ->post();
+                            url('/reimbursement-driver/' . $row->id)
+                        );
                     }
                 }
 
-                if ($bulkStatus === 1 && ($jab === 'Finance' || $jab === 'HR GA' || $jab === 'Finance Supervisor' || $isSuperadmin)) {
+                if ($bulkStatus === 1 && ($jab === 'Finance' || $jab === 'HR GA' || $isSuperadmin)) {
                     $this->notifyDriverHrGaApproved($row, auth()->user()->name);
                 }
 
@@ -1665,45 +1493,35 @@ class DriverReimbursementController extends Controller
                 }
 
                 if (($bulkStatus === 2 && ($jab === 'Owner' || $isSuperadmin)) || ($bulkStatus === 11 && ($jab === 'Finance Manager' || $jab === 'Owner' || $isSuperadmin)) || ($bulkStatus === 3 && ($jab === 'Owner' || $isSuperadmin))) {
-                    $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $row->created_by .
-                            "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                            $row->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($row->nominal_pengajuan, 0, ',', '.') .
-                            "* telah disetujui oleh *" .
-                            auth()->user()->name .
-                            " (Finance)*.\n\nSaat ini sedang menunggu Proses Pencairan oleh Finance.\n\nTerima kasih.
+                    FonnteMessenger::send($user->phoneNumber,
+                        "Hai *" .
+                        $row->created_by .
+                        "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
+                        $row->no_reimbursement .
+                        "* sebesar *Rp " .
+                        number_format($row->nominal_pengajuan, 0, ',', '.') .
+                        "* telah disetujui oleh *" .
+                        auth()->user()->name .
+                        " (Finance)*.\n\nSaat ini sedang menunggu Proses Pencairan oleh Finance.\n\nTerima kasih.
                     \n\nKlik untuk melihat detail pengajuan : " .
-                            url('/reimbursement-driver/' . $row->id),
-                    ])
-                    ->post();
+                        url('/reimbursement-driver/' . $row->id)
+                    );
 
                     $finance = DB::select("SELECT * FROM users WHERE jabatan='Owner'");
 
                     foreach($finance as $fn) {
 
-                        $curl = \Curl::to('https://api.fonnte.com/send')
-                            ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                            ->withData([
-                                'target' => FonnteMessenger::normalizePhone($fn->phoneNumber),
-                                'message' =>
-                                    "Hai *" .
-                                    $fn->name .
-                                    "*,\n\nPengajuan reimbursement nama *".$row->created_by."*  dengan nomor *" .
-                                    $row->no_reimbursement .
-                                    "* sebesar *Rp " .
-                                    number_format($row->nominal_pengajuan, 0, ',', '.') .
-                                    "* telah disetujui oleh Finance.\n\nSilahkan lakukan proses Pencairan.\n\nTerima kasih.
+                        FonnteMessenger::send($fn->phoneNumber,
+                            "Hai *" .
+                            $fn->name .
+                            "*,\n\nPengajuan reimbursement nama *".$row->created_by."*  dengan nomor *" .
+                            $row->no_reimbursement .
+                            "* sebesar *Rp " .
+                            number_format($row->nominal_pengajuan, 0, ',', '.') .
+                            "* telah disetujui oleh Finance.\n\nSilahkan lakukan proses Pencairan.\n\nTerima kasih.
                                      \n\nKlik untuk melihat detail pengajuan : " .
-                                    url('/reimbursement-driver/' . $row->id),
-                            ])
-                            ->post();
+                            url('/reimbursement-driver/' . $row->id)
+                        );
 
                     }
                 } 
@@ -1725,7 +1543,17 @@ class DriverReimbursementController extends Controller
 
         if (isset($request->selected)) {
             
-            $selected = implode(',', array_map('intval', explode(',', $request->selected)));
+            $selected = Reimbursement::whereIn('id', array_map('intval', explode(',', $request->selected)))
+                ->where('reimbursement_type', 1)
+                ->get()
+                ->filter(function ($claim) {
+                    return ClaimAccess::canView(auth()->user(), $claim);
+                })
+                ->pluck('id')
+                ->implode(',');
+            if ($selected === '') {
+                return 'Data not found.';
+            }
             $data  = DB::select( "SELECT * FROM reimbursement WHERE id IN ($selected)");
             $detail  = DB::select( "SELECT no_reimbursement, date, reimbursement.created_at, reimbursement.remark, SUM(toll) as toll,sum(parking) as parking,sum(gasoline) as gasoline,sum(others) as others,sum(subtotal) as subtotal, GROUP_CONCAT(DISTINCT reimbursement_driver.payment_type ORDER BY reimbursement_driver.payment_type SEPARATOR ', ') as payment_type, mengetahui_op, mengetahui_finance, mengetahui_owner, reimbursement.no_reimbursement FROM reimbursement_driver LEFT JOIN reimbursement ON reimbursement.id = reimbursement_driver.reimbursement_id WHERE reimbursement_id IN ($selected) GROUP BY reimbursement.id");
             $requestedDriverId = ($request->driver == 'null' || $request->driver == "" || $request->driver == null)
@@ -1787,7 +1615,7 @@ class DriverReimbursementController extends Controller
                 $data = $data->where('reimbursement_driver.payment_type', $request->payment_type);
             }
 
-            if (auth()->user()->jabatan == 'karyawan') {
+            if (JabatanClassifier::isEmployeeLike(auth()->user()->jabatan)) {
                 $data = $data->where('reimbursement.id_user', auth()->user()->id);
             }
 
@@ -1799,7 +1627,7 @@ class DriverReimbursementController extends Controller
             $user = User::find($requestedDriverId ?: $fallbackDriverId);
 
             if ($rows->count() == 0) {
-                echo "Data not found. Please make sure the <strong>search button has been clicked first</strong>.";
+                return "Data not found. Please make sure the <strong>search button has been clicked first</strong>.";
             } else {
                 return view('print.driver-reimbursement', [
                     'start_date' => $startDate,

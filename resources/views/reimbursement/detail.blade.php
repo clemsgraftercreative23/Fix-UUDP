@@ -182,6 +182,7 @@
                             @if ($data->status == 0 && auth()->user()->jabatan == 'Direktur Operasional' && (int) auth()->id() !== (int) $data->id_user)                                
                                 <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                     @csrf
+                                    <input type="hidden" name="current_status" value="{{ $data->status }}">
                                     <a href="{!!url('reimbursement')!!}" class="btn btn-secondary">Kembali</a>&nbsp;&nbsp;
                                     <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Setujui</button>
                                 </form>
@@ -190,6 +191,7 @@
                             @if ($data->status == 1 && auth()->user()->jabatan == 'Finance' && (int) auth()->id() !== (int) $data->id_user)                                
                                 <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                     @csrf
+                                    <input type="hidden" name="current_status" value="{{ $data->status }}">
                                     <a href="{!!url('reimbursement')!!}" class="btn btn-secondary">Kembali</a>&nbsp;&nbsp;
                                     <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Setujui</button>
                                 </form>
@@ -198,6 +200,7 @@
                             @if ($data->status == 2 && auth()->user()->jabatan == 'Owner' && (int) auth()->id() !== (int) $data->id_user)                                
                                 <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                     @csrf
+                                    <input type="hidden" name="current_status" value="{{ $data->status }}">
                                     <a href="{!!url('reimbursement')!!}" class="btn btn-secondary">Kembali</a>&nbsp;&nbsp;
                                     <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Setujui</button>
                                 </form>

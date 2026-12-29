@@ -43,7 +43,7 @@
                                 <td>{{$no++}}</td>
                                 <td>{{$row->tanggal}}</td>
                                 <td>{{$row->bank}}</td>
-                                <td>{{$row->saldo}}</td>
+                                <td>{{ is_numeric($row->saldo) ? number_format($row->saldo, 0, ',', '.') : $row->saldo }}</td>
                                 <td>
                                     <button type="button" name="edit" data-toggle="modal" data-target="#formModal" id="{{$row->id}}" class="edit btn btn-warning btn-xs"><i class="fas fa-edit"></i></button>
                                     <button class="delete btn btn-danger btn-xs" name="delete" id="{{$row->id}}"><i class="fas fa-trash"></i></button>
@@ -176,6 +176,8 @@
          $('#ok_button').click(function(){
              $.ajax({
              url:"saldoharian/destroy/"+id,
+             method: 'POST',
+             data: {_token: '{{ csrf_token() }}'},
              beforeSend:function(){
              $('.loader').css("visibility", "visible");
              $("#ok_button").prop("disabled", true);

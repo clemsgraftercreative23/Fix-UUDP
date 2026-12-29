@@ -560,6 +560,10 @@ $(document).ready(function(){
           cache:false,
           processData: false,
           dataType:"json",
+          error: function(xhr) {
+            $("#action_button_add").prop("disabled", false);
+            showPengajuanError(xhr);
+          },
            success:function(data) {
 
                     $('#sample_form')[0].reset();
@@ -575,6 +579,15 @@ $(document).ready(function(){
 </script>
 <script type="text/javascript">
 
+  function escapeHtml(value) {
+    return $('<div>').text(value === null || value === undefined ? '' : value).html().replace(/"/g, '&quot;');
+  }
+
+  function showPengajuanError(xhr) {
+    var body = xhr.responseJSON || {};
+    alert((body.errors && body.errors[0]) || body.message || 'Data gagal disimpan. Silakan coba lagi.');
+  }
+
   $('#sample_edit').on('submit', function(event){
     event.preventDefault();
     if($('#action').val() == 'edit')
@@ -587,6 +600,7 @@ $(document).ready(function(){
               cache:false,
               processData: false,
               dataType:"json",
+      error: showPengajuanError,
                success:function(data) {
 
                         $('#sample_edit')[0].reset();
@@ -616,11 +630,7 @@ $(document).ready(function(){
 
                 $('#formModaledit').modal('hide');
             },
-      error:function(xhr) {
-        if (xhr.responseJSON && xhr.responseJSON.errors && xhr.responseJSON.errors.length > 0) {
-          alert(xhr.responseJSON.errors[0]);
-        }
-      }
+      error: showPengajuanError
 
     });
 
@@ -643,11 +653,7 @@ $(document).ready(function(){
 
                 $('#formModaledit').modal('hide');
             },
-      error:function(xhr) {
-        if (xhr.responseJSON && xhr.responseJSON.errors && xhr.responseJSON.errors.length > 0) {
-          alert(xhr.responseJSON.errors[0]);
-        }
-      }
+      error: showPengajuanError
 
     });
 
@@ -656,24 +662,6 @@ $(document).ready(function(){
     if($('#action').val() == "owner")
     {
       $.ajax({
-      url:"{{ url('pengajuan/update') }}",
-      method:"POST",
-      data: new FormData(this),
-      contentType: false,
-      cache:false,
-      processData: false,
-      dataType:"json",
-       success:function(data) {
-
-                $('#sample_edit')[0].reset();
-                $('#myTable').DataTable().ajax.reload();
-
-                $('#formModaledit').modal('hide');
-            },
-
-    });
-
-      $.ajax({
       url:"{{ url('pengajuan/approveowner') }}",
       method:"POST",
       data: new FormData(this),
@@ -681,6 +669,7 @@ $(document).ready(function(){
       cache:false,
       processData: false,
       dataType:"json",
+      error: showPengajuanError,
        success:function(data) {
 
                 $('#sample_edit')[0].reset();
@@ -942,7 +931,7 @@ $(document).ready(function(){
 
      for (var i = 0; i < data.cek; i++) {
        var z = i+1;
-       $('#dynamic_fields').append('<tr id="row'+i+'"><td>'+z+'</td><td><input type="hidden" name="id_list[]" id="id_list_'+i+'" value="'+data.hasil[i].id+'"><input type="text" id="id_budget_'+i+'" value="'+data.hasil[i].nama_kelompok+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" id="id_budget_'+i+'" value="'+data.hasil[i].nama_daftar+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" name="keterangan_pengajuan[]" style="border-radius: 10px;" placeholder="Isi keterangan" value="'+data.hasil[i].keterangan+'" readonly class="form-control name_list" /></td><td><input type="text" id="limit_'+i+'" value="'+data.hasil[i].limit+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" value="'+data.hasil[i].nominal_pengajuan+'" name="nominal_pengajuan[]" id="nominal_pengajuan_'+i+'" style="border-radius: 10px;"  placeholder="Nominal" class="form-control name_list nominal_pengajuan_edit" onclick="nominal_hitung_edit()"   /></td></tr>');
+       $('#dynamic_fields').append('<tr id="row'+i+'"><td>'+z+'</td><td><input type="hidden" name="id_list[]" id="id_list_'+i+'" value="'+data.hasil[i].id+'"><input type="text" id="id_budget_'+i+'" value="'+escapeHtml(data.hasil[i].nama_kelompok)+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" id="id_budget_'+i+'" value="'+escapeHtml(data.hasil[i].nama_daftar)+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" name="keterangan_pengajuan[]" style="border-radius: 10px;" placeholder="Isi keterangan" value="'+escapeHtml(data.hasil[i].keterangan)+'" readonly class="form-control name_list" /></td><td><input type="text" id="limit_'+i+'" value="'+data.hasil[i].limit+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" value="'+data.hasil[i].nominal_pengajuan+'" name="nominal_pengajuan[]" id="nominal_pengajuan_'+i+'" style="border-radius: 10px;"  placeholder="Nominal" class="form-control name_list nominal_pengajuan_edit" onclick="nominal_hitung_edit()"   /></td></tr>');
        $("#limit_"+i).maskMoney({ thousands:'.', decimal:',', precision:0, affixesStay: true}).trigger('mask.maskMoney');
        $("#nominal_pengajuan_"+i).maskMoney({ thousands:'.', decimal:',', precision:0, affixesStay: true}).trigger('mask.maskMoney');
 
@@ -992,7 +981,7 @@ $(document).ready(function(){
 
      for (var i = 0; i < data.cek; i++) {
        var z = i+1;
-       $('#dynamic_fields').append('<tr id="row'+i+'"><td>'+z+'</td><td><input type="hidden" name="id_list[]" id="id_list_'+i+'" value="'+data.hasil[i].id+'"><input type="text" id="id_budget_'+i+'" value="'+data.hasil[i].nama_kelompok+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" id="id_budget_'+i+'" value="'+data.hasil[i].nama_daftar+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" name="keterangan_pengajuan[]" style="border-radius: 10px;" placeholder="Isi keterangan" value="'+data.hasil[i].keterangan+'" readonly class="form-control name_list" /></td><td><input type="text" id="limit_'+i+'" value="'+data.hasil[i].limit+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" value="'+data.hasil[i].nominal_pengajuan+'" name="nominal_pengajuan[]" id="nominal_pengajuan_'+i+'" style="border-radius: 10px;"  placeholder="Nominal" class="form-control name_list nominal_pengajuan_edit" onclick="nominal_hitung_edit()" readonly  /></td></tr>');
+       $('#dynamic_fields').append('<tr id="row'+i+'"><td>'+z+'</td><td><input type="hidden" name="id_list[]" id="id_list_'+i+'" value="'+data.hasil[i].id+'"><input type="text" id="id_budget_'+i+'" value="'+escapeHtml(data.hasil[i].nama_kelompok)+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" id="id_budget_'+i+'" value="'+escapeHtml(data.hasil[i].nama_daftar)+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" name="keterangan_pengajuan[]" style="border-radius: 10px;" placeholder="Isi keterangan" value="'+escapeHtml(data.hasil[i].keterangan)+'" readonly class="form-control name_list" /></td><td><input type="text" id="limit_'+i+'" value="'+data.hasil[i].limit+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" value="'+data.hasil[i].nominal_pengajuan+'" name="nominal_pengajuan[]" id="nominal_pengajuan_'+i+'" style="border-radius: 10px;"  placeholder="Nominal" class="form-control name_list nominal_pengajuan_edit" onclick="nominal_hitung_edit()" readonly  /></td></tr>');
        $("#limit_"+i).maskMoney({ thousands:'.', decimal:',', precision:0, affixesStay: true}).trigger('mask.maskMoney');
        $("#nominal_pengajuan_"+i).maskMoney({ thousands:'.', decimal:',', precision:0, affixesStay: true}).trigger('mask.maskMoney');
 
@@ -1044,7 +1033,7 @@ $(document).ready(function(){
 
      for (var i = 0; i < data.cek; i++) {
        var z = i+1;
-       $('#dynamic_fields').append('<tr id="row'+i+'"><td>'+z+'</td><td><input type="hidden" name="id_list[]" id="id_list_'+i+'" value="'+data.hasil[i].id+'"><input type="text" id="id_budget_'+i+'" value="'+data.hasil[i].nama_kelompok+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" id="id_budget_'+i+'" value="'+data.hasil[i].nama_daftar+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" name="keterangan_pengajuan[]" style="border-radius: 10px;" placeholder="Isi keterangan" value="'+data.hasil[i].keterangan+'" readonly class="form-control name_list" /></td><td><input type="text" id="limit_'+i+'" value="'+data.hasil[i].limit+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" value="'+data.hasil[i].nominal_pengajuan+'" name="nominal_pengajuan[]" id="nominal_pengajuan_'+i+'" style="border-radius: 10px;"  placeholder="Nominal" class="form-control name_list nominal_pengajuan_edit" onclick="nominal_hitung_edit()" readonly  /></td></tr>');
+       $('#dynamic_fields').append('<tr id="row'+i+'"><td>'+z+'</td><td><input type="hidden" name="id_list[]" id="id_list_'+i+'" value="'+data.hasil[i].id+'"><input type="text" id="id_budget_'+i+'" value="'+escapeHtml(data.hasil[i].nama_kelompok)+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" id="id_budget_'+i+'" value="'+escapeHtml(data.hasil[i].nama_daftar)+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" name="keterangan_pengajuan[]" style="border-radius: 10px;" placeholder="Isi keterangan" value="'+escapeHtml(data.hasil[i].keterangan)+'" readonly class="form-control name_list" /></td><td><input type="text" id="limit_'+i+'" value="'+data.hasil[i].limit+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" value="'+data.hasil[i].nominal_pengajuan+'" name="nominal_pengajuan[]" id="nominal_pengajuan_'+i+'" style="border-radius: 10px;"  placeholder="Nominal" class="form-control name_list nominal_pengajuan_edit" onclick="nominal_hitung_edit()" readonly  /></td></tr>');
        $("#limit_"+i).maskMoney({ thousands:'.', decimal:',', precision:0, affixesStay: true}).trigger('mask.maskMoney');
        $("#nominal_pengajuan_"+i).maskMoney({ thousands:'.', decimal:',', precision:0, affixesStay: true}).trigger('mask.maskMoney');
 
@@ -1096,7 +1085,7 @@ $(document).ready(function(){
 
      for (var i = 0; i < data.cek; i++) {
        var z = i+1;
-       $('#dynamic_fields').append('<tr id="row'+i+'"><td>'+z+'</td><td><input type="hidden" name="id_list[]" id="id_list_'+i+'" value="'+data.hasil[i].id+'"><input type="text" id="id_budget_'+i+'" value="'+data.hasil[i].nama_kelompok+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" id="id_budget_'+i+'" value="'+data.hasil[i].nama_daftar+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" name="keterangan_pengajuan[]" style="border-radius: 10px;" placeholder="Isi keterangan" value="'+data.hasil[i].keterangan+'" readonly class="form-control name_list" /></td><td><input type="text" id="limit_'+i+'" value="'+data.hasil[i].limit+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" value="'+data.hasil[i].nominal_pengajuan+'" name="nominal_pengajuan[]" id="nominal_pengajuan_'+i+'" style="border-radius: 10px;"  placeholder="Nominal" class="form-control name_list nominal_pengajuan_edit" onclick="nominal_hitung_edit()"   /></td></tr>');
+       $('#dynamic_fields').append('<tr id="row'+i+'"><td>'+z+'</td><td><input type="hidden" name="id_list[]" id="id_list_'+i+'" value="'+data.hasil[i].id+'"><input type="text" id="id_budget_'+i+'" value="'+escapeHtml(data.hasil[i].nama_kelompok)+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" id="id_budget_'+i+'" value="'+escapeHtml(data.hasil[i].nama_daftar)+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" name="keterangan_pengajuan[]" style="border-radius: 10px;" placeholder="Isi keterangan" value="'+escapeHtml(data.hasil[i].keterangan)+'" readonly class="form-control name_list" /></td><td><input type="text" id="limit_'+i+'" value="'+data.hasil[i].limit+'" readonly name="id_budget[]" style="border-radius: 10px;" placeholder="Limit Budget" class="form-control name_list limit_budget" /></td><td><input type="text" value="'+data.hasil[i].nominal_pengajuan+'" name="nominal_pengajuan[]" id="nominal_pengajuan_'+i+'" style="border-radius: 10px;"  placeholder="Nominal" class="form-control name_list nominal_pengajuan_edit" onclick="nominal_hitung_edit()"   /></td></tr>');
        $("#limit_"+i).maskMoney({ thousands:'.', decimal:',', precision:0, affixesStay: true}).trigger('mask.maskMoney');
        $("#nominal_pengajuan_"+i).maskMoney({ thousands:'.', decimal:',', precision:0, affixesStay: true}).trigger('mask.maskMoney');
 

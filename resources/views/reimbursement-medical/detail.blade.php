@@ -282,6 +282,7 @@
                             @if ($data->status == 0 && (auth()->user()->jabatan == 'Direktur Operasional' || $isSuperadmin) && ($isSuperadmin || (int) auth()->id() !== (int) $data->id_user))                                
                                 <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                     @csrf
+                                    <input type="hidden" name="current_status" value="{{ $data->status }}">
                                     <a href="{!!url('reimbursement')!!}" class="btn btn-secondary">Kembali</a>&nbsp;&nbsp;
                                     <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Setujui</button>
                                     <button type="button" class="btn btn-danger" data-toggle="modal" data-target="#modalReject" name="reject_button" id="reject_button">Reject</button>
@@ -291,6 +292,7 @@
                             @if ($data->status == 1 && (in_array(auth()->user()->jabatan, ['Finance', 'HR GA']) || $isSuperadmin) && ($isSuperadmin || (int) auth()->id() !== (int) $data->id_user))                                
                                 <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                     @csrf
+                                    <input type="hidden" name="current_status" value="{{ $data->status }}">
                                     <a href="{!!url('reimbursement')!!}" class="btn btn-secondary">Kembali</a>&nbsp;&nbsp;
                                     <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Setujui</button>
                                     <button type="button" class="btn btn-danger" data-toggle="modal" data-target="#modalReject" name="reject_button" id="reject_button">Reject</button>
@@ -300,6 +302,7 @@
                             @if ($data->status == 2 && (auth()->user()->jabatan == 'Owner' || $isSuperadmin) && ($isSuperadmin || (int) auth()->id() !== (int) $data->id_user))                                
                                 <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                     @csrf
+                                    <input type="hidden" name="current_status" value="{{ $data->status }}">
                                     <a href="{!!url('reimbursement')!!}" class="btn btn-secondary">Kembali</a>&nbsp;&nbsp;
                                     <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Setujui</button>
                                     <button type="button" class="btn btn-danger" data-toggle="modal" data-target="#modalReject" name="reject_button" id="reject_button">Reject</button>
@@ -353,6 +356,7 @@
     <div class="modal-dialog modal-lg" role="document">
         <form action="{{url('/reimbursement/reject/'.$data->id)}}" method="POST">
             @csrf
+            <input type="hidden" name="current_status" value="{{ $data->status }}">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="exampleModalLabel">Reject Reason</h5>

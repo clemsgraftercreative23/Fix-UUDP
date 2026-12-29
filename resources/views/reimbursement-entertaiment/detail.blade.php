@@ -2,12 +2,15 @@
 
 @section('content')
 
-<?php function rupiah($angka)
-{
-    return number_format((float) $angka, 0, ',', '.');
+<?php if (!function_exists('rupiah')) {
+    function rupiah($angka)
+    {
+        return number_format((float) $angka, 0, ',', '.');
+    }
 } ?>
 
-<?php function entertainment_amount_idr($angka)
+<?php if (!function_exists('entertainment_amount_idr')) {
+function entertainment_amount_idr($angka)
 {
     $s = number_format((float) \App\Support\ExchangeRateParser::parseFloat($angka), 2, ',', '.');
     // User tidak mau ada ",00": 1.000,00 -> 1.000 ; 1.000,50 tetap.
@@ -40,6 +43,7 @@ function entertainment_amount_edit($angka)
         $s = substr($s, 0, -3);
     }
     return $s;
+}
 } ?>
 
 @php
@@ -243,7 +247,9 @@ if (!function_exists('ent_attachment_rows')) {
 
 </style>
 
-<div class="page-content" id="app">   
+{{-- v-pre: halaman ini memuat teks bebas dari pengaju (guest, company, nama file ...);
+     tanpa v-pre, kurung kurawal ganda yang diketik di teks itu dieksekusi Vue sebagai kode. --}}
+<div class="page-content" id="app" v-pre>   
 
     <div class="row">
         <div class="col-lg-12">
@@ -264,7 +270,7 @@ if (!function_exists('ent_attachment_rows')) {
                 <div class="card">
                     <div class="card-body">
                         <h5 class="card-title">DETAIL REIMBURSEMENT ENTERTAINMENT</h5><hr>
-                        <p>Below is the reimbursement data submitted by <b>{{$data->user->name}}</b>.</p>
+                        <p>Below is the reimbursement data submitted by <b>{{ optional($data->user)->name ?? $data->created_by }}</b>.</p>
                         @php
                           $isOwnSubmission = (int) auth()->id() === (int) $data->id_user;
                           $isAssignedHeadDept = auth()->user()->isHeadDeptApproverForSubmitter((int) $data->id_user);
@@ -523,6 +529,7 @@ if (!function_exists('ent_attachment_rows')) {
                         @if ($data->status == 0 && (((auth()->user()->jabatan == 'Direktur Operasional' && $isAssignedHeadDept) || $isSuperadmin)) && ($isSuperadmin || !$isOwnSubmission))                                
                             <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                 @csrf
+                                <input type="hidden" name="current_status" value="{{ $data->status }}">
                                 <button type="button" class="btn btn-warning"  data-toggle="modal" data-target=".bd-example-modal-lg">Edit</button>
                                 <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Approve</button>&nbsp;&nbsp;
                                 <button type="button" class="btn btn-danger" data-toggle="modal" data-target="#modalReject" name="reject_button" id="reject_button">Reject</button>
@@ -540,6 +547,7 @@ if (!function_exists('ent_attachment_rows')) {
                         @if ($data->status == 1 && (in_array(auth()->user()->jabatan, ['Finance', 'HR GA', 'superadmin', 'admin'], true)) && ($isSuperadmin || !$isOwnSubmission))                                
                             <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                 @csrf
+                                <input type="hidden" name="current_status" value="{{ $data->status }}">
                                 <button type="button" class="btn btn-warning"  data-toggle="modal" data-target=".bd-example-modal-lg">Edit</button>
                                 <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Approve</button>&nbsp;&nbsp;
                                 <button type="button" class="btn btn-danger" data-toggle="modal" data-target="#modalReject" name="reject_button" id="reject_button">Reject</button>
@@ -549,6 +557,7 @@ if (!function_exists('ent_attachment_rows')) {
                         @if ($data->status == 2 && auth()->user()->jabatan == 'Finance Supervisor' && !$isOwnSubmission)
                             <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                 @csrf
+                                <input type="hidden" name="current_status" value="{{ $data->status }}">
                                 <button type="button" class="btn btn-warning"  data-toggle="modal" data-target=".bd-example-modal-lg">Edit</button>
                                 <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Approve (Finance Supervisor)</button>&nbsp;&nbsp;
                                 <button type="button" class="btn btn-danger" data-toggle="modal" data-target="#modalReject" name="reject_button" id="reject_button">Reject</button>
@@ -557,6 +566,7 @@ if (!function_exists('ent_attachment_rows')) {
                         @if ($data->status == 2 && (in_array(auth()->user()->jabatan, ['Owner', 'superadmin', 'admin'], true)) && ($isSuperadmin || !$isOwnSubmission))
                             <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                 @csrf
+                                <input type="hidden" name="current_status" value="{{ $data->status }}">
                                 <button type="button" class="btn btn-warning"  data-toggle="modal" data-target=".bd-example-modal-lg">Edit</button>
                                 <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Approve ke settlement (Owner)</button>&nbsp;&nbsp;
                                 <button type="button" class="btn btn-danger" data-toggle="modal" data-target="#modalReject" name="reject_button" id="reject_button">Reject</button>
@@ -565,6 +575,7 @@ if (!function_exists('ent_attachment_rows')) {
                         @if ($data->status == 11 && (in_array(auth()->user()->jabatan, ['Finance Manager', 'Owner', 'superadmin', 'admin'], true)) && ($isSuperadmin || !$isOwnSubmission))
                             <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                 @csrf
+                                <input type="hidden" name="current_status" value="{{ $data->status }}">
                                 <button type="button" class="btn btn-warning"  data-toggle="modal" data-target=".bd-example-modal-lg">Edit</button>
                                 <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Approve (Finance Manager)</button>&nbsp;&nbsp;
                                 <button type="button" class="btn btn-danger" data-toggle="modal" data-target="#modalReject" name="reject_button" id="reject_button">Reject</button>
@@ -580,12 +591,9 @@ if (!function_exists('ent_attachment_rows')) {
 </div>
 
 <div class="modal fade bd-example-modal-lg" id="formModal" tabindex="-1" role="dialog" aria-labelledby="myLargeModalLabel" aria-hidden="true" style="overflow-y: auto">
-    @if (auth()->user()->jabatan == 'karyawan') 
-        <form method="post" id="sample_form" action="{{url('/')."/reimbursement-entertaiment/".$data->id}}" enctype="multipart/form-data">
-    @else
-        <form method="post" id="sample_form" action="{{url('/')."/reimbursement-entertaiment/update-approval/".$data->id}}" enctype="multipart/form-data">
-    @endif
+    <form method="post" id="sample_form" action="{{url('/')."/reimbursement-entertaiment/update-approval/".$data->id}}" enctype="multipart/form-data" data-max-files="{{ (int) ini_get('max_file_uploads') }}">
     @csrf
+    <input type="hidden" name="current_status" value="{{ $data->status }}">
     @method('PUT')
     <input type="hidden" name="deletedId" :model="deletedId">
       <div class="modal-dialog modal-xl" style="max-width: 100%;margin: 19;top: 19;bottom: 19;left: 19;right: 19;display: flex;">
@@ -939,6 +947,7 @@ if (!function_exists('ent_attachment_rows')) {
     <div class="modal-dialog modal-lg" role="document">
         <form action="{{url('/reimbursement/reject/'.$data->id)}}" method="POST">
             @csrf
+            <input type="hidden" name="current_status" value="{{ $data->status }}">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="exampleModalLabel">Reject Reason</h5>
@@ -1119,7 +1128,7 @@ if (!function_exists('ent_attachment_rows')) {
      * otherwise the server would keep a file the user just deleted.
      */
     function etSeedChipsFromSaved() {
-        $('#dynamic_field tbody tr.fieldGroup').each(function () {
+        $('#dynamic_field tbody tr.fieldGroup').each(function (rowIdx) {
             var $row = $(this);
             $row.find('.existing-attachment-item').each(function () {
                 var $card = $(this);
@@ -1131,6 +1140,8 @@ if (!function_exists('ent_attachment_rows')) {
 
                 var $item = $('<div class="et-top-evidence-item">')
                     .attr('data-existing-id', attId)
+                    // Baris asalnya, bukan urutan chip: satu baris bisa punya beberapa file.
+                    .attr('data-row', String(rowIdx + 1))
                     .attr('data-src', src)
                     .attr('data-kind', 'image');
 
@@ -1601,6 +1612,12 @@ function etHandleTopEvidenceFiles(fileList) {
 
        var maxGroup = 10;
        var count = "{{count($detail)}}";
+
+       $("body").on("click",".remove-item",function(){
+            window.DriverUpload.removeRow($(this).closest(".fieldGroup"));
+            etRefreshTopEvidenceChips();
+            $(".change-amount").first().trigger("change");
+       });
        
        $(".addMore").click(function(){
             count++;
@@ -1615,64 +1632,6 @@ function etHandleTopEvidenceFiles(fileList) {
               var fieldHTML = '<tr class="fieldGroup"><td><input type="text" class="form-control" name="empty_zone[]" placeholder=""></td><td><input type="text" class="form-control" name="attendance[]" placeholder=""></td><td><input type="text" class="form-control" name="position[]" placeholder=""></td><td><input type="text" class="form-control" name="place[]" placeholder=""></td><td><input type="text" class="form-control" name="guest[]" placeholder=""></td><td><input type="text" class="form-control" name="guest_position[]" placeholder=""></td><td><input type="text" class="form-control" name="company[]" placeholder=""></td><td><input type="text" class="form-control" name="type[]" placeholder=""></td><td><select class="form-control" name="payment_type[]" style="width:100%"><option value="">Select...</option><option value="BDC">BDC</option><option value="Cash">Cash</option></select></td><td><input type="text" class="form-control amount-input currency amount'+count+' change-amount" name="amount[]"  placeholder=""></td><td class="file-proof"><button type="button" data-idx="'+count+'" class="btn btn-success btn-sm addFile"><i class="fa fa-upload"></i></button><button type="button" data-idx="'+count+'" class="btn btn-success btn-sm addCamera"><i class="fa fa-camera"></i></button><input type="file" accept="image/*,.pdf,application/pdf" name="file[]"  style="display: none;" class="file-input file'+count+'"><input type="file" accept="image/*,.pdf,application/pdf" name="proof[]" capture="camera" class="camera-input" style="display: none;"></td><td><div id="preview_'+count+'" class="et-preview"></div></td><td><input type="text" class="form-control" name="remark[]" placeholder="Remark"></td><td><button  type="button" name="add" id="add" class="btn btn-danger full-width remove-item">-</button></td></tr>';
 
               $('body').find('.fieldGroup:last').after(fieldHTML);
-              
-              $("body").on("click",".remove-item",function(){ 
-                 $(this).parents(".fieldGroup").remove();
-                 
-                    if ($(".amount1").val()) {
-                        var amount1 = $(".amount1").val().split(".").join("").replace(",", ".");
-                    } else {
-                        var amount1 = 0;
-                    }
-                    if ($(".amount2").val()) {
-                        var amount2 = $(".amount2").val().split(".").join("").replace(",", ".");
-                    } else {
-                        var amount2 = 0;
-                    }
-                    if ($(".amount3").val()) {
-                        var amount3 = $(".amount3").val().split(".").join("").replace(",", ".");
-                    } else {
-                        var amount3 = 0;
-                    }
-                    if ($(".amount4").val()) {
-                        var amount4 = $(".amount4").val().split(".").join("").replace(",", ".");
-                    } else {
-                        var amount4 = 0;
-                    }
-                    if ($(".amount5").val()) {
-                        var amount5 = $(".amount5").val().split(".").join("").replace(",", ".");
-                    } else {
-                        var amount5 = 0;
-                    }
-                    if ($(".amount6").val()) {
-                        var amount6 = $(".amount6").val().split(".").join("").replace(",", ".");
-                    } else {
-                        var amount6 = 0;
-                    }
-                    if ($(".amount7").val()) {
-                        var amount7 = $(".amount7").val().split(".").join("").replace(",", ".");
-                    } else {
-                        var amount7 = 0;
-                    }
-                    if ($(".amount8").val()) {
-                        var amount8 = $(".amount8").val().split(".").join("").replace(",", ".");
-                    } else {
-                        var amount8 = 0;
-                    }
-                    if ($(".amount9").val()) {
-                        var amount9 = $(".amount9").val().split(".").join("").replace(",", ".");
-                    } else {
-                        var amount9 = 0;
-                    }
-                    if ($(".amount10").val()) {
-                        var amount10 = $(".amount10").val().split(".").join("").replace(",", ".");
-                    } else {
-                        var amount10 = 0;
-                    }
-                    
-                    var total  = +amount1 + +amount2 + +amount3 + +amount4 + +amount5 + +amount6 + +amount7 + +amount8 + +amount9 + +amount10;
-                    $("#sum").val(numberWithCommas(total));
-              });
               
               $('.currency').not('input[name="amount[]"]').mask("#.##0", {
                   reverse: true

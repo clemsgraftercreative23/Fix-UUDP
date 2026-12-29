@@ -56,6 +56,8 @@ class ApprovalReminderService
         $count = 0;
         $now = Carbon::now();
 
+        $this->repository->closeExpiredForDecidedClaims();
+
         $this->repository->activeReminders()->chunkById(100, function ($reminders) use (&$count, $now, $baseUrl) {
             foreach ($reminders as $reminder) {
                 $reimbursement = Reimbursement::find($reminder->subject_id);
@@ -72,13 +74,11 @@ class ApprovalReminderService
                     continue;
                 }
 
-                if ($now->greaterThanOrEqualTo(Carbon::parse($reimbursement->created_at)->copy()->addMinutes($this->repository->maxDurationMinutes()))) {
+                // Upsert dulu: kalau tahapnya baru berubah, siklus (dan expires_at) dimulai ulang.
+                $reminder = $this->repository->upsertFromReimbursement($reimbursement, $baseUrl);
+                if ($now->greaterThanOrEqualTo($reminder->expires_at)) {
                     $this->repository->stop($reminder, 'expired', (int) $reimbursement->status);
-                    $count++;
-                    continue;
                 }
-
-                $this->repository->upsertFromReimbursement($reimbursement, $baseUrl);
                 $count++;
             }
         });
@@ -199,26 +199,33 @@ class ApprovalReminderService
         $this->repository->markLogProcessing($log);
 
         $responses = [];
+        $errors = [];
         foreach ($recipients as $recipient) {
             if (empty($recipient->phoneNumber)) {
                 continue;
             }
 
             $message = $this->buildMessage($reimbursement, $recipient, $this->repository->detailUrl($reimbursement, config('app.url')));
-            $responses[] = [
-                'recipient' => $recipient->name,
-                'phone' => $recipient->phoneNumber,
-                'response' => $this->client->send($recipient->phoneNumber, $message),
-            ];
+            // Satu nomor gagal tidak boleh menggagalkan job: retry akan mengirim ulang ke penerima lain.
+            try {
+                $responses[] = [
+                    'recipient' => $recipient->name,
+                    'phone' => $recipient->phoneNumber,
+                    'response' => $this->client->send($recipient->phoneNumber, $message),
+                ];
+            } catch (\Throwable $e) {
+                $errors[] = $recipient->name . ': ' . $e->getMessage();
+            }
         }
 
         if (empty($responses)) {
-            $this->repository->markLogFailed($log, 'No recipient with phone number was available');
-            $this->repository->refreshAfterFailure($reminder, $now, 'No recipient with phone number was available');
+            $error = $errors ? implode('; ', $errors) : 'No recipient with phone number was available';
+            $this->repository->markLogFailed($log, $error);
+            $this->repository->refreshAfterFailure($reminder, $now, $error);
             return;
         }
 
-        $this->repository->markLogSent($log, $responses, count($responses));
+        $this->repository->markLogSent($log, $responses, count($responses), $errors ? implode('; ', $errors) : null);
         $this->repository->refreshAfterSuccess($reminder, $now);
 
         Log::info('Approval reminder sent', [

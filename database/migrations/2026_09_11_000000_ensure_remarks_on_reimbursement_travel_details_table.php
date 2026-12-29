@@ -4,7 +4,11 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-class AddRemarksToReimbursementTravelDetailsTable extends Migration
+/**
+ * Dulu bernama sama persis dengan migration 2026_04_17_000001, sehingga "migrate" mati dengan
+ * "Cannot declare class" di database yang belum menjalankan keduanya. Aman dijalankan ulang.
+ */
+class EnsureRemarksOnReimbursementTravelDetailsTable extends Migration
 {
     /**
      * Per-cost-line free-text note (mis. "Hotel for 18-20 Aug 2026" saat
@@ -32,10 +36,6 @@ class AddRemarksToReimbursementTravelDetailsTable extends Migration
      */
     public function down()
     {
-        if (Schema::hasTable('reimbursement_travel_details') && Schema::hasColumn('reimbursement_travel_details', 'remarks')) {
-            Schema::table('reimbursement_travel_details', function (Blueprint $table) {
-                $table->dropColumn('remarks');
-            });
-        }
+        // Kolom remarks milik migration 2026_04_17_000001; jangan dihapus dari sini.
     }
 }

@@ -334,8 +334,14 @@
         foreach ($approvalLogs as $log) {
             $meta = json_decode($log->meta_json ?? '', true);
             $statusMeta = (int) ($meta['status'] ?? 0);
-            if (array_key_exists($statusMeta, $approvalTimes) && empty($approvalTimes[$statusMeta])) {
+            if (array_key_exists($statusMeta, $approvalTimes)) {
                 $approvalTimes[$statusMeta] = $log->created_at;
+            }
+        }
+        // Klaim yang diajukan ulang mulai dari awal: tanpa tanda tangan, tanpa waktu.
+        foreach ([1 => 'mengetahui_op', 2 => 'mengetahui_finance', 3 => 'mengetahui_owner'] as $step => $column) {
+            if (($firstReimbursement->$column ?? '-') === '-') {
+                $approvalTimes[$step] = null;
             }
         }
     }

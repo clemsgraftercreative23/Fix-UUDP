@@ -219,13 +219,33 @@ class KaryawanController extends Controller
         return $fields;
     }
 
+    /** Username dipakai untuk login, jadi tidak boleh sama dengan akun lain. Hanya dicek kalau diubah. */
+    private function usernameRule(Request $request, $user)
+    {
+        if (!$request->username || $request->username == ($user->username ?? null)) {
+            return [];
+        }
+
+        return ['username' => 'unique:users,username'];
+    }
+
     public function update(Request $request)
     {   
-        $request->validate(['email' => 'nullable|unique:users,email,' . auth()->id()], ['email.unique' => 'This email is already used by another account.']);
+        $rules = ['email' => 'nullable|unique:users,email,' . auth()->id()] + $this->usernameRule($request, auth()->user());
+        if ($request->password != "") {
+            $rules += ['password' => 'min:8|not_in:12345678|same:repassword'];
+        }
+        $request->validate($rules, [
+            'email.unique' => 'This email is already used by another account.',
+            'username.unique' => 'This username is already used by another account.',
+            'password.min' => 'Password must be at least 8 characters.',
+            'password.not_in' => 'Please choose a password other than the default one.',
+            'password.same' => 'The password confirmation does not match.',
+        ]);
 
 		$data = [
-			'username' => $request->username,
-			'name' => $request->name,
+			'username' => $request->username ?: auth()->user()->username,
+			'name' => $request->name ?: auth()->user()->name,
 			'nik' => $request->nik,
 			'email' => $request->email,
 			'bankAccount' => $request->bankAccount,
@@ -249,15 +269,20 @@ class KaryawanController extends Controller
     
     public function updateKaryawan(Request $request)
     {   
-        $request->validate(['email' => 'nullable|unique:users,email,' . (int) $request->id], ['email.unique' => 'This email is already used by another account.']);
+        $karyawan = $request->username ? User::find((int) $request->id) : null;
+        $request->validate(['email' => 'nullable|unique:users,email,' . (int) $request->id] + $this->usernameRule($request, $karyawan), [
+            'email.unique' => 'This email is already used by another account.',
+            'username.unique' => 'This username is already used by another account.',
+        ]);
 
-        $nama_approval = DB::select( "SELECT name FROM users WHERE id=?", [$request->id_approval])['0']->name;
+        // Atasan boleh belum dipilih.
+        $nama_approval = User::whereKey($request->id_approval)->value('name');
 
         $data = [
             'id' => $request->id,
             'id_approval' => $request->id_approval,
             'nama_approval' => $nama_approval,
-            'username' => $request->username,
+            'username' => $request->username ?: ($karyawan->username ?? User::whereKey($request->id)->value('username')),
             'name' => $request->name,
             'nik' => $request->nik,
             'email' => $request->email,
@@ -301,8 +326,13 @@ class KaryawanController extends Controller
 	}
 
 	public function deleteKaryawan(Request $request) {
-        $id = $request->id_delete;
-        $delete  = DB::select( "DELETE FROM users WHERE id=?", [$id]);
+        $id = (int) $request->id_delete;
+        // Klaim tanpa pemilik membuat proses approval & laporan error.
+        if ($id === (int) auth()->id() || DB::table('reimbursement')->where('id_user', $id)->exists() || DB::table('pengajuan')->where('id_user', $id)->exists()) {
+            return response()->json(['message' => 'Karyawan ini masih punya data pengajuan/reimbursement sehingga tidak bisa dihapus.'], 422);
+        }
+
+        User::whereKey($id)->delete();
         return response()->json(['status' => 'success']);
     }
 

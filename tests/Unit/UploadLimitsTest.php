@@ -25,9 +25,7 @@ class UploadLimitsTest extends TestCase
 
     public function testSafeBudgetLeavesRoomForFormFields()
     {
-        $old = ini_get('post_max_size');
-        ini_set('post_max_size', '8M');
-        $this->assertSame(8388608 - 1048576, UploadLimits::safePostBytes());
-        ini_restore('post_max_size');
+        // post_max_size tidak bisa diubah lewat ini_set(), jadi pakai nilai server yang sedang jalan.
+        $this->assertSame(UploadLimits::postMaxBytes() - 1048576, UploadLimits::safePostBytes());
     }
 }

@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use DB;
 use Auth;
+use App\Support\JabatanClassifier;
+use App\Support\MonthRange;
 class HomeController extends Controller
 {
     
@@ -136,13 +138,13 @@ class HomeController extends Controller
 
         // CASH ADVANCE
         $total_cash = DB::select("SELECT sum(nominal_pengajuan) AS total FROM pengajuan WHERE id_user='$id_user'")['0']->total;
-        $settlement_cash = DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE id_user='$id_user' AND pencairan.status=1")['0']->total;
+        $settlement_cash = DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND id_user='$id_user'")['0']->total;
         $cash = DB::select("SELECT * FROM pengajuan  LEFT JOIN users ON users.id = pengajuan.id_user LEFT JOIN master_project ON master_project.id = pengajuan.id_project WHERE id_user='$id_user' ORDER BY pengajuan.id DESC LIMIT 10");
         $jan_cash =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pengajuan WHERE id_user='$id_user' AND month(created_at)=01 AND year(created_at)='$year'")['0']->total;
         if ($jan_cash==null) {
             $jan_cash = 0;
         } 
-        $jan_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE id_user='$id_user' AND month(pengajuan.created_at)=01 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $jan_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND id_user='$id_user' AND month(pengajuan.created_at)=01 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($jan_cash_set==null) {
             $jan_cash_set = 0;
         } 
@@ -151,7 +153,7 @@ class HomeController extends Controller
         if ($feb_cash==null) {
             $feb_cash = 0;
         } 
-        $feb_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE id_user='$id_user' AND month(pengajuan.created_at)=02 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $feb_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND id_user='$id_user' AND month(pengajuan.created_at)=02 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($feb_cash_set==null) {
             $feb_cash_set = 0;
         } 
@@ -160,7 +162,7 @@ class HomeController extends Controller
         if ($mar_cash==null) {
             $mar_cash = 0;
         }
-        $mar_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE id_user='$id_user' AND month(pengajuan.created_at)=03 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $mar_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND id_user='$id_user' AND month(pengajuan.created_at)=03 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($mar_cash_set==null) {
             $mar_cash_set = 0;
         } 
@@ -169,7 +171,7 @@ class HomeController extends Controller
         if ($apr_cash==null) {
             $apr_cash = 0;
         }
-        $apr_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE id_user='$id_user' AND month(pengajuan.created_at)=04 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $apr_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND id_user='$id_user' AND month(pengajuan.created_at)=04 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($apr_cash_set==null) {
             $apr_cash_set = 0;
         } 
@@ -178,7 +180,7 @@ class HomeController extends Controller
         if ($mei_cash==null) {
             $mei_cash = 0;
         }
-        $mei_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE id_user='$id_user' AND month(pengajuan.created_at)=05 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $mei_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND id_user='$id_user' AND month(pengajuan.created_at)=05 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($mei_cash_set==null) {
             $mei_cash_set = 0;
         } 
@@ -187,7 +189,7 @@ class HomeController extends Controller
         if ($jun_cash==null) {
             $jun_cash = 0;
         }
-        $jun_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE id_user='$id_user' AND month(pengajuan.created_at)=06 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $jun_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND id_user='$id_user' AND month(pengajuan.created_at)=06 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($jun_cash_set==null) {
             $jun_cash_set = 0;
         } 
@@ -196,7 +198,7 @@ class HomeController extends Controller
         if ($jul_cash==null) {
             $jul_cash = 0;
         }
-        $jul_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE id_user='$id_user' AND month(pengajuan.created_at)=07 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $jul_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND id_user='$id_user' AND month(pengajuan.created_at)=07 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($jul_cash_set==null) {
             $jul_cash_set = 0;
         } 
@@ -205,7 +207,7 @@ class HomeController extends Controller
         if ($ags_cash==null) {
             $ags_cash = 0;
         } 
-        $ags_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE id_user='$id_user' AND month(pengajuan.created_at)=08 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $ags_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND id_user='$id_user' AND month(pengajuan.created_at)=08 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($ags_cash_set==null) {
             $ags_cash_set = 0;
         } 
@@ -214,7 +216,7 @@ class HomeController extends Controller
         if ($sep_cash==null) {
             $sep_cash = 0;
         }  
-        $sep_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE id_user='$id_user' AND month(pengajuan.created_at)=10 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $sep_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND id_user='$id_user' AND month(pengajuan.created_at)=09 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($sep_cash_set==null) {
             $sep_cash_set = 0;
         } 
@@ -223,7 +225,7 @@ class HomeController extends Controller
         if ($okt_cash==null) {
             $okt_cash = 0;
         }  
-        $okt_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE id_user='$id_user' AND month(pengajuan.created_at)=10 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $okt_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND id_user='$id_user' AND month(pengajuan.created_at)=10 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($okt_cash_set==null) {
             $okt_cash_set = 0;
         } 
@@ -232,7 +234,7 @@ class HomeController extends Controller
         if ($nov_cash==null) {
             $nov_cash = 0;
         }
-        $nov_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE id_user='$id_user' AND month(pengajuan.created_at)=11 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $nov_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND id_user='$id_user' AND month(pengajuan.created_at)=11 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($nov_cash_set==null) {
             $nov_cash_set = 0;
         } 
@@ -241,7 +243,7 @@ class HomeController extends Controller
         if ($des_cash==null) {
             $des_cash = 0;
         }
-        $des_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE id_user='$id_user' AND month(pengajuan.created_at)=12 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $des_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND id_user='$id_user' AND month(pengajuan.created_at)=12 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($des_cash_set==null) {
             $des_cash_set = 0;
         } 
@@ -252,7 +254,11 @@ class HomeController extends Controller
 
     public function showAll(Request $request)
     {
-        
+        // Tombol "All Inquiry" memang disembunyikan dari karyawan; tegakkan juga di server.
+        if (JabatanClassifier::isEmployeeLike(Auth::user()->jabatan)) {
+            return redirect('/home');
+        }
+
         $id_user = Auth::user()->id;        
         $year = date('Y');
 
@@ -373,13 +379,13 @@ class HomeController extends Controller
         // CASH ADVANCE
 
         $total_cash = DB::select("SELECT sum(nominal_pengajuan) AS total FROM pengajuan")['0']->total;
-        $settlement_cash = DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1")['0']->total;
+        $settlement_cash = DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1")['0']->total;
         $cash = DB::select("SELECT * FROM pengajuan  LEFT JOIN users ON users.id = pengajuan.id_user LEFT JOIN master_project ON master_project.id = pengajuan.id_project ORDER BY pengajuan.id DESC LIMIT 10");
         $jan_cash =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pengajuan WHERE month(created_at)=01 AND year(created_at)='$year'")['0']->total;
         if ($jan_cash==null) {
             $jan_cash = 0;
         } 
-        $jan_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE month(pengajuan.created_at)=01 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $jan_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND month(pengajuan.created_at)=01 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($jan_cash_set==null) {
             $jan_cash_set = 0;
         } 
@@ -388,7 +394,7 @@ class HomeController extends Controller
         if ($feb_cash==null) {
             $feb_cash = 0;
         } 
-        $feb_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE month(pengajuan.created_at)=02 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $feb_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND month(pengajuan.created_at)=02 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($feb_cash_set==null) {
             $feb_cash_set = 0;
         } 
@@ -397,7 +403,7 @@ class HomeController extends Controller
         if ($mar_cash==null) {
             $mar_cash = 0;
         }
-        $mar_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE month(pengajuan.created_at)=03 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $mar_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND month(pengajuan.created_at)=03 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($mar_cash_set==null) {
             $mar_cash_set = 0;
         } 
@@ -406,7 +412,7 @@ class HomeController extends Controller
         if ($apr_cash==null) {
             $apr_cash = 0;
         }
-        $apr_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE month(pengajuan.created_at)=04 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $apr_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND month(pengajuan.created_at)=04 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($apr_cash_set==null) {
             $apr_cash_set = 0;
         } 
@@ -415,7 +421,7 @@ class HomeController extends Controller
         if ($mei_cash==null) {
             $mei_cash = 0;
         }
-        $mei_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE month(pengajuan.created_at)=05 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $mei_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND month(pengajuan.created_at)=05 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($mei_cash_set==null) {
             $mei_cash_set = 0;
         } 
@@ -424,7 +430,7 @@ class HomeController extends Controller
         if ($jun_cash==null) {
             $jun_cash = 0;
         }
-        $jun_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE month(pengajuan.created_at)=06 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $jun_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND month(pengajuan.created_at)=06 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($jun_cash_set==null) {
             $jun_cash_set = 0;
         } 
@@ -433,7 +439,7 @@ class HomeController extends Controller
         if ($jul_cash==null) {
             $jul_cash = 0;
         }
-        $jul_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE month(pengajuan.created_at)=07 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $jul_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND month(pengajuan.created_at)=07 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($jul_cash_set==null) {
             $jul_cash_set = 0;
         } 
@@ -442,7 +448,7 @@ class HomeController extends Controller
         if ($ags_cash==null) {
             $ags_cash = 0;
         } 
-        $ags_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE month(pengajuan.created_at)=08 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $ags_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND month(pengajuan.created_at)=08 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($ags_cash_set==null) {
             $ags_cash_set = 0;
         } 
@@ -451,7 +457,7 @@ class HomeController extends Controller
         if ($sep_cash==null) {
             $sep_cash = 0;
         }  
-        $sep_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE month(pengajuan.created_at)=10 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $sep_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND month(pengajuan.created_at)=09 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($sep_cash_set==null) {
             $sep_cash_set = 0;
         } 
@@ -460,7 +466,7 @@ class HomeController extends Controller
         if ($okt_cash==null) {
             $okt_cash = 0;
         }  
-        $okt_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE month(pengajuan.created_at)=10 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $okt_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND month(pengajuan.created_at)=10 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($okt_cash_set==null) {
             $okt_cash_set = 0;
         } 
@@ -469,7 +475,7 @@ class HomeController extends Controller
         if ($nov_cash==null) {
             $nov_cash = 0;
         }
-        $nov_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE month(pengajuan.created_at)=11 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $nov_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND month(pengajuan.created_at)=11 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($nov_cash_set==null) {
             $nov_cash_set = 0;
         } 
@@ -478,7 +484,7 @@ class HomeController extends Controller
         if ($des_cash==null) {
             $des_cash = 0;
         }
-        $des_cash_set =  DB::select("SELECT sum(nominal_pengajuan) AS total FROM pencairan LEFT JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE month(pengajuan.created_at)=12 AND year(pengajuan.created_at)='$year'")['0']->total;
+        $des_cash_set =  DB::select("SELECT sum(pengajuan.nominal_pengajuan * pencairan.nominal / 100) AS total FROM pencairan JOIN pengajuan ON pengajuan.id = pencairan.id_pengajuan WHERE pencairan.status=1 AND month(pengajuan.created_at)=12 AND year(pengajuan.created_at)='$year'")['0']->total;
         if ($des_cash_set==null) {
             $des_cash_set = 0;
         } 
@@ -498,17 +504,13 @@ class HomeController extends Controller
             if ($id != 0) {
                 $first = $id;
                 $last = $id;
-                $tahun = date("Y");
-                $from = $tahun . '-' . $first . '-01';
-                $to = $tahun . '-' . $last . '-30';
+                list($from, $to) = MonthRange::between($first, $last);
 
                 $data = $data->whereBetween('pengajuan.created_at', [$from, $to]);
             } else {
                 $first = date("m");
                 $last = date("m");
-                $tahun = date("Y");
-                $from = $tahun . '-' . $first . '-01';
-                $to = $tahun . '-' . $last . '-30';
+                list($from, $to) = MonthRange::between($first, $last);
 
                 $data = $data->whereBetween('pengajuan.created_at', [$from, $to]);
             }
@@ -525,17 +527,13 @@ class HomeController extends Controller
             if ($id != 0) {
                 $first = $id;
                 $last = $id;
-                $tahun = date("Y");
-                $from = $tahun . '-' . $first . '-01';
-                $to = $tahun . '-' . $last . '-30';
+                list($from, $to) = MonthRange::between($first, $last);
 
                 $data = $data->whereBetween('pengajuan.created_at', [$from, $to]);
             } else {
                 $first = date("m");
                 $last = date("m");
-                $tahun = date("Y");
-                $from = $tahun . '-' . $first . '-01';
-                $to = $tahun . '-' . $last . '-30';
+                list($from, $to) = MonthRange::between($first, $last);
 
                 $data = $data->whereBetween('pengajuan.created_at', [$from, $to]);
             }
@@ -562,17 +560,13 @@ class HomeController extends Controller
             if ($id != 0) {
                 $first = $id;
                 $last = $id;
-                $tahun = date("Y");
-                $from = $tahun . '-' . $first . '-01';
-                $to = $tahun . '-' . $last . '-30';
+                list($from, $to) = MonthRange::between($first, $last);
 
                 $data = $data->whereBetween('pengajuan.created_at', [$from, $to]);
             } else {
                 $first = date("m");
                 $last = date("m");
-                $tahun = date("Y");
-                $from = $tahun . '-' . $first . '-01';
-                $to = $tahun . '-' . $last . '-30';
+                list($from, $to) = MonthRange::between($first, $last);
 
                 $data = $data->whereBetween('pengajuan.created_at', [$from, $to]);
             }
@@ -588,17 +582,13 @@ class HomeController extends Controller
             if ($id != 0) {
                 $first = $id;
                 $last = $id;
-                $tahun = date("Y");
-                $from = $tahun . '-' . $first . '-01';
-                $to = $tahun . '-' . $last . '-30';
+                list($from, $to) = MonthRange::between($first, $last);
 
                 $data = $data->whereBetween('pengajuan.created_at', [$from, $to]);
             } else {
                 $first = date("m");
                 $last = date("m");
-                $tahun = date("Y");
-                $from = $tahun . '-' . $first . '-01';
-                $to = $tahun . '-' . $last . '-30';
+                list($from, $to) = MonthRange::between($first, $last);
 
                 $data = $data->whereBetween('pengajuan.created_at', [$from, $to]);
             }

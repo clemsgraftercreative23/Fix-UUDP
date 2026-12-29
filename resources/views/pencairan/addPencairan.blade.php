@@ -320,13 +320,17 @@
             event.preventDefault();
             $("#action_button").prop("disabled", true);
                $.ajax({
-               url:"../../storePayment",
+               url:"{{ url('storePayment') }}",
                method:"POST",
                data: new FormData(this),
                contentType: false,
                cache:false,
                processData: false,
                dataType:"json",
+               error: function(xhr) {
+                 var body = xhr.responseJSON || {};
+                 alert('Data gagal disimpan!\n' + ((body.errors && body.errors[0]) || body.message || ''));
+               },
                beforeSend: function(){
                $('.loader').css("visibility", "visible");
                $("#action_button").prop("disabled", true);
@@ -337,7 +341,7 @@
 
              if(data.errors)
               {
-               alert('Data gagal disimpan!');
+               alert('Data gagal disimpan!\n' + data.errors.join('\n'));
               }
               if(data.success)
               {
@@ -358,7 +362,7 @@
             event.preventDefault();
             $("#action_push").prop("disabled", true);
                $.ajax({
-               url:"../../storePushNotif",
+               url:"{{ url('storePushNotif') }}",
                method:"POST",
                data: new FormData(this),
                contentType: false,
@@ -375,7 +379,7 @@
 
              if(data.errors)
               {
-               alert('Data gagal disimpan!');
+               alert('Data gagal disimpan!\n' + data.errors.join('\n'));
               }
               if(data.success)
               {
@@ -539,7 +543,7 @@
             event.preventDefault();
             $("#action_finance").prop("disabled", true);
                $.ajax({
-               url:"../../storePushNotifOwner",
+               url:"{{ url('storePushNotifOwner') }}",
                method:"POST",
                data: new FormData(this),
                contentType: false,
@@ -556,7 +560,7 @@
 
              if(data.errors)
               {
-               alert('Data gagal disimpan!');
+               alert('Data gagal disimpan!\n' + data.errors.join('\n'));
               }
               if(data.success)
               {

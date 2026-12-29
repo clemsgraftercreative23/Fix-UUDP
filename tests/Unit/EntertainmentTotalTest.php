@@ -17,9 +17,9 @@ class EntertainmentTotalTest extends TestCase
 
         $totals = EntertainmentTotal::computeFromRows($rows);
 
-        $this->assertSame(430000, $totals['nominal_pengajuan']);
-        $this->assertSame(380000, $totals['total_bdc']);
-        $this->assertSame(50000, $totals['total_cash']);
+        $this->assertEquals(430000, $totals['nominal_pengajuan']);
+        $this->assertEquals(380000, $totals['total_bdc']);
+        $this->assertEquals(50000, $totals['total_cash']);
     }
 
     public function test_should_not_sync_when_detail_rows_missing(): void

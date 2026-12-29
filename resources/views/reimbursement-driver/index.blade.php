@@ -178,7 +178,7 @@
       </div>
   </div>
   <div class="modal fade bd-example-modal-lg" id="formModal" tabindex="-1" role="dialog" aria-labelledby="myLargeModalLabel" aria-hidden="true" style="overflow-y: auto">
-    <form method="post" id="sample_form" action="{{url('/')."/reimbursement-driver"}}" enctype="multipart/form-data">
+    <form method="post" id="sample_form" action="{{url('/')."/reimbursement-driver"}}" enctype="multipart/form-data" data-max-files="{{ (int) ini_get('max_file_uploads') }}">
     @csrf
       <div class="modal-dialog modal-xl">
           <div class="modal-content">
@@ -2317,7 +2317,8 @@ $(document).ready(function(){
 });
 
 $("body").on("click",".remove-item",function(){ 
-  $(this).parents(".fieldGroup").remove();
+  window.DriverUpload.removeRow($(this).closest(".fieldGroup"));
+  change_price();
 });
   
   $('.nominal_pengajuan').maskMoney({ thousands:'.', decimal:',', precision:0});
@@ -2336,7 +2337,7 @@ $("body").on("click",".remove-item",function(){
                   $('select[name="user_id"]').empty();
                   $('select[name="user_id"]').append('<option value="">-Select Employee-</option>')
                   $.each(data, function(key, value){
-                  $('select[name="user_id"]').append('<option value="'+ value.id +'">' + value.name + '</option>');
+                  $('select[name="user_id"]').append($('<option>').val(value.id).text(value.name));
                   });
 
 

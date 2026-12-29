@@ -9,12 +9,6 @@ use Illuminate\Support\Facades\Log;
 class AccurateApiTokenClient
 {
     /** @var string */
-    protected $debugSessionId = '566b62';
-
-    /** @var string */
-    protected $debugLogPath = 'debug-566b62.log';
-
-    /** @var string */
     protected $host;
 
     /** @var string */
@@ -37,6 +31,9 @@ class AccurateApiTokenClient
 
     /** @var int */
     protected $timeout;
+
+    /** @var bool */
+    protected $verifySsl;
 
     public function __construct()
     {
@@ -74,32 +71,7 @@ class AccurateApiTokenClient
             $this->applicationName = 'UUDP New';
         }
         $this->timeout = (int) config('accurate.timeout', 60);
-    }
-
-    // --- Debug helpers (safe to call in non-production) ---
-    public function getApplicationName()
-    {
-        return $this->applicationName;
-    }
-
-    public function getSignMode()
-    {
-        return $this->signMode;
-    }
-
-    public function debugSigningKeys()
-    {
-        return $this->buildSigningKeys();
-    }
-
-    public function debugBuildSignString($method, $pathWithQuery, $timestampString, $rawBody)
-    {
-        return $this->buildSignString($method, $pathWithQuery, $timestampString, $rawBody);
-    }
-
-    public function debugMaskKey($key)
-    {
-        return $this->maskKey($key);
+        $this->verifySsl = (bool) config('accurate.verify_ssl', true);
     }
 
     /**
@@ -158,8 +130,8 @@ class AccurateApiTokenClient
         }
 
         $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, 0);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, $this->verifySsl ? 2 : 0);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, $this->verifySsl);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, $timeoutSeconds);
@@ -253,50 +225,27 @@ class AccurateApiTokenClient
     }
 
     /**
-     * Mask a key for logging so secrets aren't fully exposed.
-     */
-    protected function maskKey($key)
-    {
-        $k = (string) $key;
-        $len = strlen($k);
-        if ($len <= 8) {
-            return substr($k, 0, 1) . str_repeat('*', max(0, $len - 2)) . substr($k, -1);
-        }
-        return substr($k, 0, 4) . '...' . substr($k, -4);
-    }
-
-    /**
+     * Sends the request, trying the other signature modes only when Accurate
+     * rejected the signature. A write (anything but GET/HEAD) that may have
+     * reached Accurate without a clear answer is never sent again: it comes back
+     * with outcome_unknown = true, because repeating it could book it twice.
+     *
      * @param string $method
      * @param string $pathWithQuery path starting with /accurate/ or full URL
      * @param string|null $rawBody for POST/PUT
-     * @return array{ok:bool,status:int,body:string,error:?string}
+     * @return array{ok:bool,status:int,body:string,error:?string,outcome_unknown:bool}
      */
     public function request($method, $pathWithQuery, $rawBody = null)
     {
         $configuredSignMode = $this->signMode;
-        // #region agent log
-        Log::error('DBG566b62 AccurateApiTokenClient request entry', [
-            'method' => strtoupper((string) $method),
-            'path' => (string) $pathWithQuery,
-            'sign_mode' => (string) $configuredSignMode,
-            'application_name' => (string) $this->applicationName,
-        ]);
-        // #endregion
+
         if (!$this->isConfigured()) {
-            // #region agent log
-            $this->debugLog('pre-fix', 'H3', 'AccurateApiTokenClient.php:isConfigured', 'Accurate config missing', [
-                'has_token' => $this->token !== '',
-                'has_signature_key' => $this->signatureKey !== '',
-                'has_signing_secret' => $this->signingSecret !== '',
-                'application_name' => $this->applicationName,
-                'sign_mode' => $this->signMode,
-            ]);
-            // #endregion
             return [
                 'ok' => false,
                 'status' => 0,
                 'body' => '',
                 'error' => implode(' ', $this->configurationErrorMessages()),
+                'outcome_unknown' => false,
             ];
         }
 
@@ -314,60 +263,20 @@ class AccurateApiTokenClient
         ])));
         $signingKeys = $this->buildSigningKeys();
 
-        // #region agent log
-        $this->debugLog('pre-fix', 'H1', 'AccurateApiTokenClient.php:request:init', 'Prepared Accurate request options', [
-            'method' => $method,
-            'path_for_sign' => $pathForSign,
-            'configured_sign_mode' => $this->signMode,
-            'application_name' => $this->applicationName,
-            'signature_modes' => $signatureModes,
-            'signing_key_count' => count($signingKeys),
-            'raw_body_length' => strlen($rawBody),
-        ]);
-        // #endregion
-
         $lastResponse = [
             'ok' => false,
             'status' => 0,
             'body' => '',
             'error' => 'Unable to call Accurate API.',
+            'outcome_unknown' => false,
         ];
-        $attemptedModes = [];
-        $attemptCount = 0;
+        $isWrite = !in_array($method, ['GET', 'HEAD'], true);
 
         foreach ($signatureModes as $signatureMode) {
             $this->signMode = $signatureMode;
-            $attemptedModes[] = $signatureMode;
             foreach ($signingKeys as $signingKey) {
-                $attemptCount++;
                 $timestamp = $this->buildTimestampString();
-                $signString = $this->buildSignString($method, $pathForSign, $timestamp, $rawBody);
                 $signature = $this->buildSignature($method, $pathForSign, $timestamp, $rawBody, $signingKey);
-
-                // Log signing attempt details for debugging signature mismatches
-                try {
-                    Log::debug('Accurate signing attempt', [
-                        'mode' => $this->signMode,
-                        'timestamp' => $timestamp,
-                        'signature' => $signature,
-                        'key_mask' => $this->maskKey($signingKey),
-                        'sign_string' => $this->buildSignString($method, $pathForSign, $timestamp, $rawBody),
-                    ]);
-                } catch (\Throwable $e) {
-                    // ignore logging errors
-                }
-
-                // #region agent log
-                $this->debugLog('pre-fix', 'H2', 'AccurateApiTokenClient.php:request:attempt', 'Accurate signing attempt generated', [
-                    'mode' => $this->signMode,
-                    'application_name' => $this->applicationName,
-                    'timestamp' => $timestamp,
-                    'path_for_sign' => $pathForSign,
-                    'sign_string_sha256' => hash('sha256', $signString),
-                    'key_length' => strlen((string) $signingKey),
-                    'is_key_base64_like' => base64_decode((string) $signingKey, true) !== false,
-                ]);
-                // #endregion
 
                 $headers = [
                     'Accept: application/json',
@@ -386,8 +295,8 @@ class AccurateApiTokenClient
                 }
 
                 $ch = curl_init($url);
-                curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
-                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, 0);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, $this->verifySsl ? 2 : 0);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, $this->verifySsl);
                 curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
                 curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
                 curl_setopt($ch, CURLOPT_TIMEOUT, $this->timeout);
@@ -409,6 +318,7 @@ class AccurateApiTokenClient
                 $errno = curl_errno($ch);
                 $errstr = curl_error($ch);
                 $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $requestSent = (int) curl_getinfo($ch, CURLINFO_REQUEST_SIZE) > 0;
                 curl_close($ch);
 
                 if ($errno !== 0) {
@@ -417,7 +327,13 @@ class AccurateApiTokenClient
                         'status' => $status,
                         'body' => is_string($body) ? $body : '',
                         'error' => $errstr !== '' ? $errstr : 'curl error '.$errno,
+                        'outcome_unknown' => $isWrite && $requestSent,
                     ];
+                    if ($isWrite) {
+                        $this->logFailedWrite($method, $pathForSign, $lastResponse);
+
+                        return $lastResponse;
+                    }
                     continue;
                 }
 
@@ -430,60 +346,45 @@ class AccurateApiTokenClient
                     'status' => $status,
                     'body' => $bodyStr,
                     'error' => null,
-                    'debug' => [
-                        'configured_mode' => $configuredSignMode,
-                        'current_mode' => $this->signMode,
-                        'attempted_modes' => $attemptedModes,
-                        'attempt_count' => $attemptCount,
-                        'key_count' => count($signingKeys),
-                    ],
+                    'outcome_unknown' => $isWrite && !($httpOk && $businessOk)
+                        && ($status >= 500 || ($httpOk && !is_array(json_decode($bodyStr, true)))),
                 ];
-
-                // #region agent log
-                $this->debugLog('pre-fix', 'H4', 'AccurateApiTokenClient.php:request:response', 'Accurate response received', [
-                    'mode' => $this->signMode,
-                    'status' => $status,
-                    'http_ok' => $httpOk,
-                    'business_ok' => $businessOk,
-                    'looks_like_signature_error' => $this->responseLooksLikeSignatureError($bodyStr, $status),
-                    'body_preview' => substr($bodyStr, 0, 220),
-                ]);
-                // #endregion
 
                 if ($lastResponse['ok']) {
                     return $lastResponse;
                 }
 
-                if (!$this->responseLooksLikeSignatureError($bodyStr, $status)) {
+                if ($lastResponse['outcome_unknown'] || !$this->responseLooksLikeSignatureError($bodyStr, $status)) {
+                    if ($isWrite) {
+                        $this->logFailedWrite($method, $pathForSign, $lastResponse);
+                    }
+
                     return $lastResponse;
                 }
 
-                // Log signature rejection details so we can compare with Postman
-                try {
-                    Log::warning('Accurate signature rejected', [
-                        'mode' => $this->signMode,
-                        'timestamp' => $timestamp,
-                        'signature' => $signature,
-                        'key_mask' => $this->maskKey($signingKey),
-                        'response_status' => $status,
-                        'response_body' => $bodyStr,
-                        'sign_string' => $this->buildSignString($method, $pathForSign, $timestamp, $rawBody),
-                    ]);
-                } catch (\Throwable $e) {
-                    // ignore logging errors
-                }
+                Log::warning('Accurate signature rejected', [
+                    'mode' => $this->signMode,
+                    'response_status' => $status,
+                    'response_body' => substr($bodyStr, 0, 500),
+                ]);
             }
         }
-        $lastResponse['debug'] = [
-            'configured_mode' => $configuredSignMode,
-            'current_mode' => $this->signMode,
-            'attempted_modes' => $attemptedModes,
-            'attempt_count' => $attemptCount,
-            'key_count' => count($signingKeys),
-        ];
         $this->signMode = $configuredSignMode;
 
         return $lastResponse;
+    }
+
+    /** Never logs the token, the signature or the request body. */
+    protected function logFailedWrite($method, $path, array $response)
+    {
+        Log::warning('Accurate write not confirmed', [
+            'method' => $method,
+            'path' => $path,
+            'status' => $response['status'],
+            'error' => $response['error'],
+            'outcome_unknown' => $response['outcome_unknown'],
+            'body' => substr($response['body'], 0, 500),
+        ]);
     }
 
     /**
@@ -606,58 +507,5 @@ class AccurateApiTokenClient
         }
 
         return $pathWithQuery;
-    }
-
-    /**
-     * Append NDJSON debug logs for this debug session.
-     *
-     * @param string $runId
-     * @param string $hypothesisId
-     * @param string $location
-     * @param string $message
-     * @param array  $data
-     * @return void
-     */
-    protected function debugLog($runId, $hypothesisId, $location, $message, array $data = [])
-    {
-        $targetPath = base_path($this->debugLogPath);
-        try {
-            $payload = [
-                'sessionId' => $this->debugSessionId,
-                'runId' => $runId,
-                'hypothesisId' => $hypothesisId,
-                'location' => $location,
-                'message' => $message,
-                'data' => $data,
-                'timestamp' => round(microtime(true) * 1000),
-            ];
-            // #region agent log
-            $endpoint = 'http://127.0.0.1:7625/ingest/321bb544-7e4d-4a89-891c-42b49f2a0f34';
-            $jsonPayload = json_encode($payload, JSON_UNESCAPED_SLASHES);
-            $httpContext = stream_context_create([
-                'http' => [
-                    'method' => 'POST',
-                    'header' => "Content-Type: application/json\r\nX-Debug-Session-Id: 566b62\r\n",
-                    'content' => $jsonPayload,
-                    'timeout' => 1,
-                    'ignore_errors' => true,
-                ],
-            ]);
-            @file_get_contents($endpoint, false, $httpContext);
-            // #endregion
-            $result = file_put_contents($targetPath, json_encode($payload, JSON_UNESCAPED_SLASHES).PHP_EOL, FILE_APPEND);
-            if ($result === false) {
-                Log::error('Agent debug log write failed', [
-                    'target' => $targetPath,
-                    'location' => $location,
-                ]);
-            }
-        } catch (\Throwable $e) {
-            Log::error('Agent debug log exception', [
-                'target' => $targetPath,
-                'location' => $location,
-                'error' => $e->getMessage(),
-            ]);
-        }
     }
 }

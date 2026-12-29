@@ -556,11 +556,15 @@ $(document).ready(function(){
 
           $.ajax({
             url: '{{url("/")}}/reimbursement-travel/approve_multiple/'+id+'',
-            methods: 'GET',
+            method: 'POST',
+            data: { _token: '{{ csrf_token() }}' },
             success: function(e) {
               alert('Status updated & WA notification sent');
               location.reload();
               
+            },
+            error: function(xhr) {
+              alert((xhr.responseJSON && xhr.responseJSON.message) || 'Failed to approve. Please reload the page and try again.');
             },
             complete: function() {
                 $('#loadingIndicator').hide();

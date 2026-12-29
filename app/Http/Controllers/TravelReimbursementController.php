@@ -23,9 +23,13 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Redirect;
 use App\Support\ActivityLogger;
+use App\Support\ApprovalRollback;
+use App\Support\ClaimAccess;
 use App\Support\TravelAttachmentResolver;
 use App\Support\ExchangeRateParser;
 use App\Support\FonnteMessenger;
+use App\Support\JabatanClassifier;
+use App\Support\ReimbursementDuplicateGuard;
 use App\Support\ReimbursementInquiryNoFilter;
 use App\Support\TravelDayTotal;
 use App\Support\TruncatedFormInput;
@@ -64,6 +68,8 @@ class TravelReimbursementController extends Controller
      * the 'invoice' default, which is how all evidence behaved before.
      */
     private array $docTypesByFileId = [];
+
+    private const EDIT_FORBIDDEN = 'You do not have access to edit this submission at its current status.';
 
     /** Evidence that supports the activity (emailed confirmation, ticket, assignment letter) rather than being the receipt the amount is claimed from -- never OCR'd. */
     private const DOC_TYPE_PROOF = 'proof';
@@ -275,32 +281,20 @@ class TravelReimbursementController extends Controller
         return $value;
     }
 
-    /**
-     * Gunakan travel id dari tab aktif di form bila valid.
-     * Ini mencegah update tersimpan ke tab lain saat action URL stale.
-     */
-    private function resolveActiveTravelId(Request $request, int $idMain, int $fallbackIdTravel): int
-    {
-        $activeTravelId = (int) $request->input('active_travel_id', 0);
-        if ($activeTravelId > 0) {
-            $exists = ReimbursementTravel::where('id', $activeTravelId)
-                ->where('reimbursement_id', $idMain)
-                ->exists();
-            if ($exists) {
-                return $activeTravelId;
-            }
-        }
-
-        return $fallbackIdTravel;
-    }
-
     private function canManageTravelTabs(Reimbursement $reimbursement): bool
     {
         $status = (int) $reimbursement->status;
         $jabatan = (string) auth()->user()->jabatan;
+        $isSubmitter = (int) $reimbursement->id_user === (int) auth()->id();
+        $isAdmin = JabatanClassifier::isAdmin($jabatan);
 
         if ($status === 10) {
-            return true;
+            return $isSubmitter || $isAdmin;
+        }
+
+        // Sesudah diajukan, pengaju tidak boleh lagi mengubah hari klaimnya sendiri.
+        if ($isSubmitter && !$isAdmin && $status !== 9) {
+            return false;
         }
 
         if ($status === 0 && in_array($jabatan, ['superadmin', 'admin'], true)) {
@@ -333,6 +327,22 @@ class TravelReimbursementController extends Controller
         }
 
         return false;
+    }
+
+    /**
+     * Locks the claim until the transaction ends. Refuses when its status moved
+     * on after this request read it (an approval, a submit from another tab), so
+     * a slow save can never write the old status back over it.
+     */
+    private function lockClaimAtStatus(int $reimbursementId, int $expectedStatus): void
+    {
+        $status = Reimbursement::whereKey($reimbursementId)->lockForUpdate()->value('status');
+
+        if ($status === null || (int) $status !== $expectedStatus) {
+            throw ValidationException::withMessages([
+                'status' => ['The status of this submission changed while you were editing it, so nothing was saved. Reload the page and try again.'],
+            ]);
+        }
     }
 
     /** Normalisasi input exchange rate ke format desimal DB: 17000.50 (2 desimal). Mendukung 17.883 (=17883) / 139,88 / 16400. */
@@ -459,9 +469,12 @@ class TravelReimbursementController extends Controller
 
     private function syncTravelDayTotalAfterDetailsSave(int $travelId): void
     {
-        ReimbursementTravel::whereKey($travelId)->update([
-            'total' => $this->recomputeTravelDayTotal($travelId),
-        ]);
+        $total = $this->recomputeTravelDayTotal($travelId);
+        $stored = (float) ReimbursementTravel::whereKey($travelId)->value('total');
+
+        if (abs($stored - $total) >= 0.005) {
+            ReimbursementTravel::whereKey($travelId)->update(['total' => $total]);
+        }
     }
 
     /** Perbaiki kurs USD/JPY yang tersimpan sebagai desimal (17,88) padahal allowance sudah benar. */
@@ -517,6 +530,13 @@ class TravelReimbursementController extends Controller
 
     private function recomputeAllTravelDayTotalsForReimbursement(int $reimbursementId): float
     {
+        // Only Travel keeps its amounts in reimbursement_travel. For any other type
+        // the sum below is 0 and used to wipe the claim's nominal_pengajuan.
+        $claim = Reimbursement::whereKey($reimbursementId)->where('reimbursement_type', 2)->first();
+        if (!$claim) {
+            return 0.0;
+        }
+
         $travelIds = ReimbursementTravel::where('reimbursement_id', $reimbursementId)->pluck('id');
 
         foreach ($travelIds as $travelId) {
@@ -525,9 +545,26 @@ class TravelReimbursementController extends Controller
 
         $nominal = (float) ReimbursementTravel::where('reimbursement_id', $reimbursementId)->sum('total');
 
-        Reimbursement::whereKey($reimbursementId)->update(['nominal_pengajuan' => $nominal]);
+        if (abs((float) $claim->nominal_pengajuan - $nominal) >= 0.005) {
+            Reimbursement::whereKey($reimbursementId)->update(['nominal_pengajuan' => $nominal]);
+        }
 
         return $nominal;
+    }
+
+    /**
+     * Repairs done when a claim is merely opened or printed. Never on an approved
+     * (3) or paid (5) claim: older ones have expense rows that are no longer linked
+     * to a day, so recomputing would lower the amount that was approved.
+     */
+    private function repairTotalsForViewing(Reimbursement $claim): void
+    {
+        if (in_array((int) $claim->status, [3, 5], true)) {
+            return;
+        }
+
+        $this->repairTripRatesFromStoredAllowances((int) $claim->id);
+        $this->recomputeAllTravelDayTotalsForReimbursement((int) $claim->id);
     }
 
     /** Perbaiki allowance INT32 overflow di DB & objek yang dikirim ke view. */
@@ -547,16 +584,14 @@ class TravelReimbursementController extends Controller
         ReimbursementTravel::where('id', (int) $travelRow->id)->update(['allowance' => $computed]);
     }
 
-    private function resolveTravelAllowanceForSave(Request $request, int $reimbursementId): float
+    /**
+     * Allowance of a day being created: master rate x this claim's exchange rate.
+     * The posted value is never used -- it is stale when the rate was corrected
+     * after picking the trip type, and it can be edited in the browser.
+     */
+    private function resolveDayAllowance(int $tripTypeId, int $reimbursementId): float
     {
-        $tripTypeId = (int) $this->normalizeTripTypeId($request->trip_type_id);
-        $computed = $this->computeAllowanceInIdr($tripTypeId, $reimbursementId);
-
-        if ($computed !== null) {
-            return $computed;
-        }
-
-        return $this->normalizeTravelMoneyValue($request->allowance ?? '');
+        return $this->computeAllowanceInIdr($tripTypeId, $reimbursementId) ?? 0.0;
     }
 
     /** Sinkronkan kurs dari form utama (currency_rate[] + rate[]) ke travel_trip_rates. */
@@ -833,6 +868,29 @@ class TravelReimbursementController extends Controller
         );
     }
 
+    /**
+     * Copies a stored attachment row to another day/detail row. The file hash and
+     * OCR result travel with it: without them every edit made the receipt unknown
+     * to the duplicate check and sent it to the OCR provider again. So does the
+     * Invoice-vs-Proof choice, or a stored proof silently became an invoice.
+     */
+    private function copyAttachmentTo(ReimbursementAttachment $attachment, int $reimbursementId, string $detailType, int $detailId): void
+    {
+        $kept = array_intersect_key($attachment->getAttributes(), array_flip([
+            'module', 'file_name', 'original_name', 'mime_type', 'file_hash',
+            'ocr_status', 'ocr_extracted_no_invoice', 'ocr_extracted_amount', 'ocr_message', 'ocr_checked_at',
+        ]));
+
+        ReimbursementAttachment::create(array_merge($kept, [
+            'reimbursement_id' => $reimbursementId,
+            'detail_type' => $detailType,
+            'detail_id' => $detailId,
+            'doc_type' => $this->normalizeDocType($attachment->doc_type ?? null),
+            'file_size' => (int) $attachment->file_size,
+            'created_by' => auth()->id(),
+        ]));
+    }
+
     /** Pulihkan lampiran yang masih ada di DB/disk tapi terhubung ke detail_id lama. */
     private function repairOrphanedTravelAttachmentsForReimbursement(int $reimbursementId): void
     {
@@ -872,6 +930,7 @@ class TravelReimbursementController extends Controller
             $oldAttachments = $keepIds->isEmpty()
                 ? collect()
                 : ReimbursementAttachment::where('detail_type', $detailType)
+                    ->where('reimbursement_id', $reimbursementId)
                     ->whereIn('id', $keepIds->all())
                     ->orderBy('id')
                     ->get();
@@ -886,21 +945,7 @@ class TravelReimbursementController extends Controller
 
         if ($oldAttachments->isNotEmpty()) {
             foreach ($oldAttachments as $attachment) {
-                ReimbursementAttachment::create([
-                    'reimbursement_id' => $reimbursementId,
-                    'module' => $module,
-                    'detail_type' => $detailType,
-                    'detail_id' => $newDetailId,
-                    'file_name' => $attachment->file_name,
-                    'original_name' => $attachment->original_name,
-                    // Kept files are re-inserted against the new detail row, so the
-                    // Invoice-vs-Proof choice has to travel with them -- otherwise
-                    // every edit silently demoted a stored proof back to an invoice.
-                    'doc_type' => $this->normalizeDocType($attachment->doc_type ?? null),
-                    'mime_type' => $attachment->mime_type,
-                    'file_size' => (int) $attachment->file_size,
-                    'created_by' => auth()->id(),
-                ]);
+                $this->copyAttachmentTo($attachment, $reimbursementId, $detailType, $newDetailId);
                 $keptFileNames[] = (string) $attachment->file_name;
             }
         }
@@ -951,35 +996,6 @@ class TravelReimbursementController extends Controller
         return $actions;
     }
 
-    /** Draft / tambah tab baru: boleh data belum lengkap. */
-    private function travelItemAllowIncompleteForm(): bool
-    {
-        $isDraftOrNewTab = isset($_POST['save_draft']) || isset($_POST['save_item']);
-        if ($isDraftOrNewTab) {
-            return true;
-        }
-
-        // Improvement UX: di halaman update item, baris cost type pertama bisa dihapus.
-        // Maka aksi "UPDATE" (name=save) tidak boleh gagal hanya karena tidak ada cost type terisi.
-        $path = request()->path();
-        $isUpdateItemPath =
-            strpos($path, 'reimbursement-travel/update-item/') === 0 ||
-            strpos($path, 'reimbursement-travel/update-item-reject/') === 0;
-        $isPlainUpdateSave =
-            isset($_POST['save']) &&
-            !isset($_POST['save_again']) &&
-            !isset($_POST['save_owner']) &&
-            !isset($_POST['save_finance']) &&
-            !isset($_POST['edit_owner']) &&
-            !isset($_POST['edit_finance']);
-
-        if ($isUpdateItemPath && (isset($_POST['edit_finance']) || isset($_POST['edit_owner']))) {
-            return true;
-        }
-
-        return $isUpdateItemPath && $isPlainUpdateSave;
-    }
-
     /**
      * @return array{status: int, notif: string, sendSubmissionNotifications: bool}
      */
@@ -990,8 +1006,11 @@ class TravelReimbursementController extends Controller
         $isSaveItem = (bool) ($actions['save_item'] ?? false);
         $isSaveAgain = (bool) ($actions['save_again'] ?? false);
         $keepProgressStatus = ($currentStatus > 0 && $currentStatus !== 9 && $currentStatus !== 10);
+        // Submit Again / Draft only exist for a rejected or draft claim. Anything
+        // already with the approvers keeps its status.
+        $isWithSubmitter = in_array($currentStatus, [9, 10], true);
 
-        if ($isSaveAgain) {
+        if ($isSaveAgain && $isWithSubmitter) {
             return [
                 'status' => 0,
                 'notif' => 'Reimbursement Successfully Submitted Again',
@@ -999,7 +1018,7 @@ class TravelReimbursementController extends Controller
             ];
         }
 
-        if ($isSaveDraft) {
+        if ($isSaveDraft && $isWithSubmitter) {
             return [
                 'status' => 10,
                 'notif' => 'Reimbursement Successfully Saved as Draft',
@@ -1145,7 +1164,7 @@ class TravelReimbursementController extends Controller
      * Type — sebelum data disimpan. Draft ("save_draft"/"save_item") boleh
      * belum lengkap.
      */
-    private function validateTravelSubmissionRequest(Request $request, bool $isFinalSubmit, ?int $excludeReimbursementId = null): void
+    private function validateTravelSubmissionRequest(Request $request, bool $isFinalSubmit, int $ownerUserId, ?int $excludeReimbursementId = null): void
     {
         if (!$isFinalSubmit) {
             return;
@@ -1157,7 +1176,7 @@ class TravelReimbursementController extends Controller
             throw ValidationException::withMessages(['reimburse' => $errors]);
         }
 
-        $this->guardAgainstDuplicateTripDates($request, $excludeReimbursementId);
+        $this->guardAgainstDuplicateTripDates($request, $ownerUserId, $excludeReimbursementId);
     }
 
     /**
@@ -1228,9 +1247,11 @@ class TravelReimbursementController extends Controller
      * hence no "continue anyway" path, here or in the form.
      *
      * Scoped to the applicant, unlike the invoice/OCR checks: two different
-     * people travelling on the same date is perfectly normal.
+     * people travelling on the same date is perfectly normal. That is also why
+     * it takes the claim owner's id: an approver saving a correction may well
+     * have been on the same trip.
      */
-    private function guardAgainstDuplicateTripDates(Request $request, ?int $excludeReimbursementId = null): void
+    private function guardAgainstDuplicateTripDates(Request $request, int $ownerUserId, ?int $excludeReimbursementId = null): void
     {
         $dates = [];
         foreach ((array) $request->input('reimburse', []) as $leg) {
@@ -1240,17 +1261,19 @@ class TravelReimbursementController extends Controller
             }
         }
 
+        $this->rejectTripDatesAlreadyClaimed($dates, $ownerUserId, $excludeReimbursementId);
+    }
+
+    /** @param string[] $dates trip days (Y-m-d) */
+    private function rejectTripDatesAlreadyClaimed(array $dates, int $ownerUserId, ?int $excludeReimbursementId = null): void
+    {
         if (empty($dates)) {
             return;
         }
 
         // The submission being edited must not collide with its own saved
         // days -- its id comes from the route, not the form body.
-        $taken = \App\Support\ReimbursementDuplicateGuard::findDuplicateTravelTripDates(
-            (int) auth()->id(),
-            $dates,
-            $excludeReimbursementId
-        );
+        $taken = ReimbursementDuplicateGuard::findDuplicateTravelTripDates($ownerUserId, $dates, $excludeReimbursementId);
 
         if (empty($taken)) {
             return;
@@ -1263,6 +1286,95 @@ class TravelReimbursementController extends Controller
                 . '. Silakan perbaiki tanggalnya, atau ajukan hari yang terlewat lewat business trip berikutnya dan jelaskan alasannya di kolom Remarks.',
             ],
         ]);
+    }
+
+    /**
+     * Last check when a claim is handed to the approvers, on what was actually
+     * stored rather than on the form. Files kept from a draft are not looked at
+     * again and a draft reserves neither its photo nor its invoice number, so two
+     * drafts carrying the same receipt would otherwise both get through. Throws,
+     * so the caller's transaction rolls everything back.
+     */
+    private function guardStoredClaimBeforeSubmit(int $reimbursementId, int $ownerUserId): void
+    {
+        $days = ReimbursementTravel::with(['details', 'tripType'])->where('reimbursement_id', $reimbursementId)->get();
+        $rates = TravelTripRate::where('reimbursement_id', $reimbursementId)->get()
+            ->mapWithKeys(function ($row) {
+                return [strtoupper((string) $row->currency) => (float) $row->rate];
+            });
+
+        $this->rejectTripDatesAlreadyClaimed(
+            $days->map(function ($day) { return substr((string) $day->date, 0, 10); })->all(),
+            $ownerUserId,
+            $reimbursementId
+        );
+
+        foreach ($days as $day) {
+            // Without a rate the expense or allowance is stored as Rp 0.
+            $currencies = $day->details->where('amount', '>', 0)->pluck('currency');
+            if ($day->tripType && (float) $day->tripType->allowance > 0) {
+                $currencies->push($day->tripType->currency);
+            }
+            foreach ($currencies as $currency) {
+                $currency = strtoupper(trim((string) $currency));
+                if ($currency !== '' && $currency !== 'IDR' && ($rates[$currency] ?? 0) <= 0) {
+                    throw ValidationException::withMessages([
+                        'rates' => ['The exchange rate for ' . $currency . ' is empty or 0. Fill it in before submitting.'],
+                    ]);
+                }
+            }
+        }
+
+        if ($this->attachmentTableReady()) {
+            $rowIds = $days->pluck('details')->flatten()->pluck('id');
+            $hashes = ReimbursementAttachment::where('reimbursement_id', $reimbursementId)
+                ->where('doc_type', '!=', self::DOC_TYPE_PROOF)
+                ->whereNotNull('file_hash')
+                ->get()
+                ->filter(function ($file) use ($days, $rowIds) {
+                    return ($file->detail_type === 'reimbursement_travel' ? $days->pluck('id') : $rowIds)->contains($file->detail_id);
+                })
+                ->pluck('file_hash');
+            $this->rejectPhotosOfOtherClaims($hashes->all(), $reimbursementId);
+        }
+
+        if (!\App\AppSetting::isTravelOcrCheckEnabled()) {
+            return;
+        }
+
+        foreach ($days as $day) {
+            // A day that only refers to someone else's document claims no expense.
+            if ($day->reference_reimbursement_id !== null) {
+                continue;
+            }
+
+            $lines = $day->details->map(function ($row) { return [$row->no_invoice, (float) $row->amount]; })->all();
+            foreach ($day->details->pluck('amount')->push($day->details->sum('amount')) as $amount) {
+                $lines[] = [$day->no_invoice, (float) $amount];
+            }
+
+            foreach ($lines as list($number, $amount)) {
+                $error = $amount > 0
+                    ? ReimbursementDuplicateGuard::rejectionMessageForInvoiceLine((string) $number, substr((string) $day->date, 0, 10), $amount, $reimbursementId)
+                    : null;
+                if ($error) {
+                    throw ValidationException::withMessages(['evidence' => [$error]]);
+                }
+            }
+        }
+    }
+
+    /** Sum of a posted day's expense amounts -- what its day-level invoice is claimed for (the allowance is not on any invoice). */
+    private function postedDayExpense(array $day): float
+    {
+        $sum = 0.0;
+        foreach ((array) ($day['detail'] ?? []) as $row) {
+            if (is_array($row) && trim((string) ($row['cost_type_id'] ?? '')) !== '') {
+                $sum += $this->normalizeTravelAmountValue($row['amount'] ?? '');
+            }
+        }
+
+        return $sum;
     }
 
     /**
@@ -1281,7 +1393,7 @@ class TravelReimbursementController extends Controller
      *
      * @param mixed $amountRaw
      */
-    private function guardAgainstDuplicateRowInvoice(?int $excludeDetailId, string $normalizedInvoice, string $legDate, $amountRaw, string $excludeTable = 'reimbursement_travel_details'): void
+    private function guardAgainstDuplicateRowInvoice(?int $excludeDetailId, string $normalizedInvoice, string $legDate, $amountRaw, string $excludeTable = 'reimbursement_travel_details', ?int $excludeReimbursementId = null): void
     {
         if ($normalizedInvoice === '') {
             return;
@@ -1299,7 +1411,8 @@ class TravelReimbursementController extends Controller
         $invoiceError = \App\Support\ReimbursementDuplicateGuard::rejectionMessageForInvoiceLine(
             $normalizedInvoice,
             $legDate,
-            $this->normalizeTravelAmountValue($amountRaw ?? '')
+            $this->normalizeTravelAmountValue($amountRaw ?? ''),
+            $excludeReimbursementId
         );
         if ($invoiceError) {
             throw ValidationException::withMessages(['evidence' => [$invoiceError]]);
@@ -1332,9 +1445,15 @@ class TravelReimbursementController extends Controller
      * + Nominal ALL match (business decision, Sep 2026), which
      * guardAgainstDuplicateRowInvoice() enforces per row.
      *
+     * A rejected or draft claim does not hold on to its photos (same rule as the
+     * invoice number), and within the claim being saved only ANOTHER day that
+     * still has the photo counts -- otherwise removing a file or a day and adding
+     * the same receipt again was refused as "another submission".
+     *
      * @param UploadedFile[] $newlyUploadedFiles
+     * @param int $travelId the day being saved, 0 for a new one
      */
-    private function guardAgainstDuplicateEvidenceFile(array $newlyUploadedFiles): void
+    private function guardAgainstDuplicateEvidenceFile(array $newlyUploadedFiles, int $reimbursementId, int $travelId = 0): void
     {
         foreach ($newlyUploadedFiles as $file) {
             if (!$file instanceof UploadedFile) {
@@ -1344,17 +1463,41 @@ class TravelReimbursementController extends Controller
             if (!$hash) {
                 continue;
             }
-            $duplicateEvidence = DB::table('reimbursement_attachments')
-                ->join('reimbursement', 'reimbursement.id', '=', 'reimbursement_attachments.reimbursement_id')
-                ->where('reimbursement_attachments.module', 'travel')
-                ->where('reimbursement_attachments.file_hash', $hash)
-                ->where('reimbursement.status', '!=', 4)
+            $this->rejectPhotosOfOtherClaims([$hash], $reimbursementId);
+
+            $onAnotherDay = DB::table('reimbursement_attachments as a')
+                ->leftJoin('reimbursement_travel_details as d', function ($join) {
+                    $join->on('d.id', '=', 'a.detail_id')->where('a.detail_type', '=', 'reimbursement_travel_details')->where('d.status', '=', '1');
+                })
+                ->join('reimbursement_travel as t', function ($join) {
+                    $join->on('t.id', '=', DB::raw("CASE WHEN a.detail_type = 'reimbursement_travel' THEN a.detail_id ELSE d.reimbursement_travel_id END"));
+                })
+                ->where('a.reimbursement_id', $reimbursementId)
+                ->where('a.file_hash', $hash)
+                ->where('t.id', '!=', $travelId)
                 ->exists();
-            if ($duplicateEvidence) {
+            if ($onAnotherDay) {
                 throw ValidationException::withMessages([
-                    'evidence' => ['This proof/receipt photo has already been uploaded in another travel reimbursement submission. Please upload a different proof.'],
+                    'evidence' => ['This proof/receipt photo is already attached to another day of this submission. Please upload a different proof.'],
                 ]);
             }
+        }
+    }
+
+    /** @param string[] $hashes */
+    private function rejectPhotosOfOtherClaims(array $hashes, int $reimbursementId): void
+    {
+        $duplicateEvidence = DB::table('reimbursement_attachments')
+            ->join('reimbursement', 'reimbursement.id', '=', 'reimbursement_attachments.reimbursement_id')
+            ->where('reimbursement_attachments.module', 'travel')
+            ->whereIn('reimbursement_attachments.file_hash', $hashes)
+            ->where('reimbursement.id', '!=', $reimbursementId)
+            ->whereNotIn('reimbursement.status', ReimbursementDuplicateGuard::nonBlockingStatuses())
+            ->exists();
+        if ($duplicateEvidence) {
+            throw ValidationException::withMessages([
+                'evidence' => ['This proof/receipt photo has already been uploaded in another travel reimbursement submission. Please upload a different proof.'],
+            ]);
         }
     }
 
@@ -1468,15 +1611,17 @@ class TravelReimbursementController extends Controller
      * single file/proof fields -- for guardAgainstDuplicateInvoiceWithinSubmission().
      * Mirrors exactly which files store()'s own per-day loop treats as this
      * day's evidence (see $ocrCandidateFiles there), just gathered across
-     * every day up front instead of one day at a time.
+     * every day up front instead of one day at a time. Supporting Proof files
+     * are left out: a payment confirmation naturally shows the invoice's number.
      */
     private function collectAllSubmissionFiles(Request $request): array
     {
         $all = [];
         foreach ((array) $request->input('reimburse', []) as $key => $value) {
             $multiFiles = (array) $request->file('reimburse.'.$key.'.files', []);
-            foreach ($multiFiles as $file) {
-                if ($file instanceof UploadedFile) {
+            $fileTypes = (array) data_get($value, 'file_types', []);
+            foreach ($multiFiles as $fileIdx => $file) {
+                if ($file instanceof UploadedFile && $this->normalizeDocType($fileTypes[$fileIdx] ?? null) !== self::DOC_TYPE_PROOF) {
                     $all[] = $file;
                 }
             }
@@ -1586,7 +1731,7 @@ class TravelReimbursementController extends Controller
      * @param mixed $amountRaw
      * @param string $idTable which table $oldDetailId belongs to -- the legacy
      *   per-row callers (add-item flow) pass a reimbursement_travel_details id,
-     *   the day-level callers (store()/updateInquiry(), Sep 2026 redesign) pass
+     *   the day-level callers (store()/updateAllItems(), Sep 2026 redesign) pass
      *   a reimbursement_travel (day) id and 'reimbursement_travel' here.
      * @return array{no_invoice:string,reference_reimbursement_id:?int}
      */
@@ -1627,7 +1772,7 @@ class TravelReimbursementController extends Controller
                 $freshest = $this->carryForwardInvoiceNumber('', $oldDetailId, $idTable);
             }
         }
-        $this->guardAgainstDuplicateRowInvoice($oldDetailId, $freshest, $legDate, $amountRaw, $idTable);
+        $this->guardAgainstDuplicateRowInvoice($oldDetailId, $freshest, $legDate, $amountRaw, $idTable, $excludeReimbursementId);
 
         return ['no_invoice' => $freshest, 'reference_reimbursement_id' => null];
     }
@@ -2017,7 +2162,7 @@ class TravelReimbursementController extends Controller
     public function store(Request $request)
     {
         $this->guardAgainstTruncatedFormFields();
-        $this->validateTravelSubmissionRequest($request, isset($_POST['save']) && !isset($_POST['save_draft']));
+        $this->validateTravelSubmissionRequest($request, isset($_POST['save']) && !isset($_POST['save_draft']), (int) auth()->id());
         // No standalone date-only block here -- a duplicate is only flagged
         // when tanggal + No Invoice + Nominal ALL match an existing claim
         // (business decision, Sep 2026), which is enforced per row by
@@ -2070,7 +2215,7 @@ class TravelReimbursementController extends Controller
                 // dikirim user dibuang dan kolomnya tersimpan NULL, sehingga
                 // pengajuan selalu tampil sebagai departemen pertama di daftar
                 // walau user sudah menggantinya sebelum submit. Semua jalur
-                // update lain (saveItem/updateItem/updateAllItems) sudah
+                // update lain (saveItem/updateAllItems) sudah
                 // menyimpannya; store() satu-satunya yang terlewat.
                 "reimbursement_department_id" => $request->reimbursement_department_id,
                 "travel_type" => $request->travel_type,
@@ -2113,8 +2258,7 @@ class TravelReimbursementController extends Controller
 
             // Every day's `total` (and the header's nominal_pengajuan, both set
             // above from the client-submitted Vue total) is untrusted client
-            // input -- every other write path in this controller (saveItem,
-            // updateItem, updateItemReject, updateItemApproval) already
+            // input -- every other write path in this controller already
             // recomputes it server-side from the actual detail rows via this
             // same helper, so a client-side miscalculation can never corrupt
             // what gets stored. store() was the one path skipping that,
@@ -2122,6 +2266,11 @@ class TravelReimbursementController extends Controller
             // happened to open the detail page (whose own repair pass -- see
             // show() -- calls this exact function).
             $this->recomputeAllTravelDayTotalsForReimbursement((int) $id_main);
+            $data->refresh();
+
+            if ($status === 0) {
+                $this->guardStoredClaimBeforeSubmit((int) $id_main, (int) $data->id_user);
+            }
 
             $travel_type = DB::select( "SELECT travel_type FROM reimbursement WHERE id='$id_main'")['0']->travel_type;
 
@@ -2277,10 +2426,13 @@ class TravelReimbursementController extends Controller
                     'hotel_condition_id' => $this->normalizeHotelConditionId($value['hotel_condition_id'] ?? null, $tripTypeId),
                     'start_time' => $this->normalizeTravelTime($value['start_time'] ?? null, $tripTypeId),
                     'end_time' => $this->normalizeTravelTime($value['end_time'] ?? null, $tripTypeId),
-                    'allowance' => $this->normalizeTravelMoneyValue($value['allowance'] ?? ''),
+                    'allowance' => $this->resolveDayAllowance((int) $tripTypeId, (int) $data->id),
                     'total' => $this->normalizeTravelMoneyValue($value['total'] ?? ''),
                     'merchant_name' => $value['merchant_name'] ?? null,
                 ];
+                if ($this->allowanceOnlyColumnReady()) {
+                    $payload['allowance_only'] = empty($value['allowance_only']) ? 0 : 1;
+                }
 
                 // Evidence/No. Invoice used to be captured as a single file per
                 // day (Step 1: Upload Evidence) -- see
@@ -2334,12 +2486,12 @@ class TravelReimbursementController extends Controller
                     $ocrCandidateFiles[] = $legacyMainFile;
                 }
 
-                $this->guardAgainstDuplicateEvidenceFile($ocrCandidateFiles);
+                $this->guardAgainstDuplicateEvidenceFile($ocrCandidateFiles, (int) $data->id);
                 $dayInvoice = $this->resolveTravelRowInvoiceNumber(
                     $ocrCandidateFiles,
                     null,
                     (string) ($value['date'] ?? ''),
-                    $value['total'] ?? '',
+                    $this->postedDayExpense((array) $value),
                     (string) ($value['reference_invoice'] ?? ''),
                     (int) $data->id_user,
                     (int) $data->id,
@@ -2467,11 +2619,17 @@ class TravelReimbursementController extends Controller
         }
 
         $this->guardAgainstTruncatedFormFields();
+        if (!in_array((int) $reimbursement->status, [9, 10], true)) {
+            // A draft or rejected claim is checked when it is submitted; this one already was.
+            $this->guardAgainstDuplicateTripDates($request, (int) $reimbursement->id_user, (int) $reimbursement->id);
+        }
         $this->guardAgainstTruncatedUploads($request);
         $this->guardAgainstDuplicateInvoiceWithinSubmission($this->collectAllSubmissionFiles($request));
 
         DB::beginTransaction();
         try {
+            $this->lockClaimAtStatus((int) $reimbursement->id, (int) $reimbursement->status);
+
             $tripRateMap = TravelTripRate::where('reimbursement_id', $reimbursement->id)
                 ->get()
                 ->mapWithKeys(function ($row) {
@@ -2521,10 +2679,12 @@ class TravelReimbursementController extends Controller
 
     public function saveItem(Request $request, $id_main)
     {
+        $main = Reimbursement::find($id_main);
+        abort_unless($this->travelEditAuthorized($main), 403, self::EDIT_FORBIDDEN);
 
         DB::beginTransaction();
 
-        $currentStatus = (int) (Reimbursement::whereId($id_main)->value('status') ?? 0);
+        $currentStatus = (int) $main->status;
 
         $actions = $this->applyTravelFormActionFallback($currentStatus, $this->parseTravelFormActions());
         $isSave = $actions['save'];
@@ -2539,6 +2699,8 @@ class TravelReimbursementController extends Controller
 
 
         try {
+            $this->lockClaimAtStatus((int) $id_main, $currentStatus);
+
             $allowIncomplete = $isSaveDraft || $isSaveItem;
             $this->validateTravelReimbursementItemRequest($request, $allowIncomplete);
 
@@ -2622,7 +2784,7 @@ class TravelReimbursementController extends Controller
                     'hotel_condition_id'        =>  $this->normalizeHotelConditionId($request->hotel_condition_id, $request->trip_type_id),
                     'start_time'        =>  $this->normalizeTravelTime($request->start_time, $request->trip_type_id),
                     'end_time'        =>  $this->normalizeTravelTime($request->end_time, $request->trip_type_id),
-                    'allowance'        =>  $this->resolveTravelAllowanceForSave($request, (int) $id_main),
+                    'allowance'        =>  $this->resolveDayAllowance((int) $this->normalizeTripTypeId($request->trip_type_id), (int) $id_main),
                     'total'        =>  $this->normalizeTravelMoneyValue($request->nominal_pengajuan ?? ''),
                 );
 
@@ -2667,7 +2829,7 @@ class TravelReimbursementController extends Controller
                 }
                 $amountValue = $this->normalizeTravelAmountValue($request->amount[$i] ?? '');
 
-                $this->guardAgainstDuplicateEvidenceFile($this->getUploadedFilesByRow($request, $i));
+                $this->guardAgainstDuplicateEvidenceFile($this->getUploadedFilesByRow($request, $i), (int) $id_main, (int) $id_detail);
                 $rowInvoice = $this->resolveTravelRowInvoiceNumber(
                     $this->getUploadedFilesByRow($request, $i),
                     $oldDetailId > 0 ? $oldDetailId : null,
@@ -2720,6 +2882,11 @@ class TravelReimbursementController extends Controller
 
             if ($id_detail) {
                 $this->syncTravelDayTotalAfterDetailsSave((int) $id_detail);
+            }
+
+            if ($sendSubmissionNotifications) {
+                $this->guardStoredClaimBeforeSubmit((int) $id_main, (int) $main->id_user);
+                $this->clearPreviousApprovals((int) $id_main);
             }
 
             $total  = DB::select( "SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id=?", [$id_main])['0']->total;
@@ -2877,8 +3044,7 @@ class TravelReimbursementController extends Controller
 
     public function show($id)
     {
-        $this->repairTripRatesFromStoredAllowances((int) $id);
-        $this->recomputeAllTravelDayTotalsForReimbursement((int) $id);
+        $this->repairTotalsForViewing(ClaimAccess::findViewableOrAbort($id, 2));
         $this->repairOrphanedTravelAttachmentsForReimbursement((int) $id);
 
         $data = Reimbursement::find($id);
@@ -2946,8 +3112,7 @@ class TravelReimbursementController extends Controller
             $this->repairCorruptTravelAllowance($travelRow, (int) $id_main);
         }
 
-        $this->repairTripRatesFromStoredAllowances((int) $id_main);
-        $this->recomputeAllTravelDayTotalsForReimbursement((int) $id_main);
+        $this->repairTotalsForViewing(Reimbursement::find($id_main));
         $this->repairOrphanedTravelAttachmentsForReimbursement((int) $id_main);
 
         $data_travel  = DB::select("SELECT * FROM reimbursement_travel WHERE id=?", [$id_travel]);
@@ -3286,7 +3451,7 @@ class TravelReimbursementController extends Controller
      * (add-item/add-item-overseas). Payload mirrors store()'s nested
      * reimburse[i] shape plus travel_id per day, id_detail per row and
      * keep_attachment_ids for already-stored files; per-day and per-row
-     * handling mirrors updateItem()/persistTravelDays().
+     * handling mirrors persistTravelDays().
      */
     public function updateAllItems(Request $request, $id_main)
     {
@@ -3295,6 +3460,7 @@ class TravelReimbursementController extends Controller
         if (!$main) {
             return redirect()->route('reimbursement-travel.index')->withErrors(['Data reimbursement tidak ditemukan.']);
         }
+        abort_unless($this->travelEditAuthorized($main), 403, self::EDIT_FORBIDDEN);
         $currentStatus = (int) ($main->status ?? 0);
         $ownerUserId = (int) ($main->id_user ?? 0);
 
@@ -3308,11 +3474,11 @@ class TravelReimbursementController extends Controller
         $isFinalSubmit = !isset($_POST['save_draft']) && !isset($_POST['save_item']);
         // $id_main excluded: re-saving this submission must not collide with
         // the trip days it already owns.
-        $this->validateTravelSubmissionRequest($request, $isFinalSubmit, $id_main);
+        $this->validateTravelSubmissionRequest($request, $isFinalSubmit, $ownerUserId, $id_main);
         $this->guardAgainstTruncatedUploads($request);
         $this->guardAgainstDuplicateInvoiceWithinSubmission($this->collectAllSubmissionFiles($request));
 
-        if ((int) $request->input('id_user') == (int) $request->input('id_editor')) {
+        if ($ownerUserId === (int) auth()->id()) {
             $actions = $this->applyTravelFormActionFallback($currentStatus, $this->parseTravelFormActions());
             $resolved = $this->resolveTravelItemSaveStatus($currentStatus, $actions);
             $status = $resolved['status'];
@@ -3334,42 +3500,19 @@ class TravelReimbursementController extends Controller
                 $return = redirect()->route('reimbursement-travel.show', $id_main)->with(['success' => $resolved['notif']]);
             }
         } else {
-            if (isset($_POST['save_item'])) {
-                $status = $currentStatus;
-                $return = redirect('reimbursement-travel/add-days/' . $id_main);
-            } else if (isset($_POST['save_owner'])) {
-                $status = 3;
-                $return = redirect()->back()->with(['success' => "Reimbursement Successfully Updated"]);
-            } else if (isset($_POST['edit_owner'])) {
-                // Owner / Finance Manager "Update": finished edit, so land on
-                // the submission's detail page rather than back on the form.
-                $status = $currentStatus;
-                $return = redirect()->route('reimbursement-travel.show', $id_main)->with('success', 'Reimbursement Successfully Updated');
-            } else if (isset($_POST['edit_finance'])) {
-                // Finance / HR / HR GA / Finance Supervisor "Update": same --
-                // this is the button those roles actually press (add-item.blade
-                // renders #edit_finance for them, not #action_button), which is
-                // why pointing only the owner's Update at the detail page left
-                // approvers still stuck on the edit screen (Oct 2026 report).
-                $status = ($currentStatus > 1) ? $currentStatus : 1;
-                $return = redirect()->route('reimbursement-travel.show', $id_main)->with('success', 'Reimbursement Successfully Updated');
-            } else if (isset($_POST['save_finance'])) {
-                $status = 2;
-                $return = redirect('reimbursement-travel-approval')->with(['success' => "Reimbursement Successfully Submitted"]);
-            } else {
-                // Default update (e.g. Update via edit_finance/edit_owner where the
-                // button name did not reach $_POST): treat as an in-place update and
-                // return to THIS submission's detail page, NOT the approval tab,
-                // so the editor lands on what they just changed.
-                // Status is left untouched so an approver's edit does not silently
-                // reset it.
-                $status = $currentStatus;
-                $return = redirect()->route('reimbursement-travel.show', $id_main)->with(['success' => 'Reimbursement Successfully Updated']);
-            }
+            // An approver correcting the claim. The status never changes here --
+            // approving is a separate action (ReimbursementController::approve).
+            $status = $currentStatus;
+            $return = isset($_POST['save_item'])
+                ? redirect('reimbursement-travel/add-days/' . $id_main)
+                : redirect()->route('reimbursement-travel.show', $id_main)->with(['success' => 'Reimbursement Successfully Updated']);
         }
+        $isSubmission = !empty($sendSubmissionNotifications);
 
         DB::beginTransaction();
         try {
+            $this->lockClaimAtStatus($id_main, $currentStatus);
+
             $legs = (array) $request->input('reimburse', []);
             $firstLeg = reset($legs);
             Reimbursement::whereId($id_main)->update([
@@ -3449,6 +3592,11 @@ class TravelReimbursementController extends Controller
                     ->delete();
             }
 
+            if ($isSubmission) {
+                $this->guardStoredClaimBeforeSubmit($id_main, $ownerUserId);
+                $this->clearPreviousApprovals($id_main);
+            }
+
             $total = DB::select("SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id=?", [$id_main])['0']->total;
             Reimbursement::where('id', $id_main)->update([
                 'status' => $status,
@@ -3468,21 +3616,22 @@ class TravelReimbursementController extends Controller
                 ['status' => $status]
             );
 
-            if ((int) $request->input('id_user') == (int) $request->input('id_editor')) {
-                if ($sendSubmissionNotifications && $status === 0) {
-                    $this->sendTravelSubmissionNotifications((int) $id_main);
-                }
+            if ($isSubmission) {
+                $this->sendTravelSubmissionNotifications((int) $id_main);
             }
 
             DB::commit();
         } catch (ValidationException $e) {
             DB::rollBack();
+            session()->forget('success');
             throw $e;
         } catch (\Exception $e) {
             DB::rollBack();
+            session()->forget('success');
             return redirect()->back()->withInput()->withErrors(['Error ' . $e->getMessage()]);
         } catch (\Throwable $e) {
             DB::rollBack();
+            session()->forget('success');
             return redirect()->back()->withInput()->withErrors(['Error ' . $e->getMessage()]);
         }
 
@@ -3541,9 +3690,8 @@ class TravelReimbursementController extends Controller
     }
 
     /**
-     * Save one existing day inside updateAllItems(). Mirrors the day-header
-     * update of updateItem() plus the day-level invoice/file handling of
-     * persistTravelDays(); detail rows mirror updateItem()'s loop.
+     * Save one existing day inside updateAllItems(). Mirrors the day-level
+     * invoice/file handling of persistTravelDays().
      *
      * @return array{no_invoice:string}
      */
@@ -3573,7 +3721,7 @@ class TravelReimbursementController extends Controller
             }
         }
 
-        $this->guardAgainstDuplicateEvidenceFile($ocrCandidateFiles);
+        $this->guardAgainstDuplicateEvidenceFile($ocrCandidateFiles, $idMain, $travelId);
 
         // An ALREADY-STORED file whose Invoice-vs-Proof dropdown was changed in
         // this edit. Applied to the stored row before the day's kept files get
@@ -3594,7 +3742,7 @@ class TravelReimbursementController extends Controller
                 $ocrCandidateFiles,
                 $travelId,
                 (string) ($value['date'] ?? ''),
-                $value['total'] ?? '',
+                $this->postedDayExpense($value),
                 $referenceInvoiceRaw,
                 $ownerUserId,
                 $idMain,
@@ -3665,7 +3813,10 @@ class TravelReimbursementController extends Controller
         }
 
         $tripTypeId = $this->normalizeTripTypeId($value['trip_type_id'] ?? null);
-        $computedAllowance = $this->computeAllowanceInIdr((int) $tripTypeId, $idMain);
+        // No computable value (rate still blank, trip type gone from the master): keep
+        // what is stored for the same trip type, never what the browser posted.
+        $allowance = $this->computeAllowanceInIdr((int) $tripTypeId, $idMain)
+            ?? ((int) $tripTypeId > 0 && (int) $tripTypeId === (int) $dayRow->trip_type_id ? (float) $dayRow->allowance : 0.0);
 
         $dayUpdate = [
             'date' => $value['date'] ?? $dayRow->date,
@@ -3674,7 +3825,7 @@ class TravelReimbursementController extends Controller
             'hotel_condition_id' => $this->normalizeHotelConditionId($value['hotel_condition_id'] ?? null, $tripTypeId),
             'start_time' => $this->normalizeTravelTime($value['start_time'] ?? null, $tripTypeId),
             'end_time' => $this->normalizeTravelTime($value['end_time'] ?? null, $tripTypeId),
-            'allowance' => $computedAllowance !== null ? $computedAllowance : $this->normalizeTravelMoneyValue($value['allowance'] ?? ''),
+            'allowance' => $allowance,
             'no_invoice' => $dayInvoice['no_invoice'],
             'reference_reimbursement_id' => $dayInvoice['reference_reimbursement_id'],
             'merchant_name' => $touchedEvidence ? ($value['merchant_name'] ?? $dayRow->merchant_name) : $dayRow->merchant_name,
@@ -3755,7 +3906,7 @@ class TravelReimbursementController extends Controller
                 $currencyCode = 'IDR';
             }
 
-            // Same as updateItem(): always resolve (no per-row reference
+            // Always resolve (no per-row reference
             // input exists in this UI); untouched rows carry their stored
             // invoice forward, and day-level allowance-only/refer zeroing
             // flows from $zeroExpenseDay below.
@@ -3909,18 +4060,7 @@ class TravelReimbursementController extends Controller
             if (in_array((string) $att->file_name, $dayNames, true)) {
                 continue;
             }
-            ReimbursementAttachment::create([
-                'reimbursement_id' => $idMain,
-                'module' => 'travel',
-                'detail_type' => 'reimbursement_travel',
-                'detail_id' => $travelId,
-                'file_name' => $att->file_name,
-                'original_name' => $att->original_name,
-                'doc_type' => $this->normalizeDocType($att->doc_type ?? null),
-                'mime_type' => $att->mime_type,
-                'file_size' => (int) $att->file_size,
-                'created_by' => auth()->id(),
-            ]);
+            $this->copyAttachmentTo($att, $idMain, 'reimbursement_travel', $travelId);
             $dayNames[] = (string) $att->file_name;
         }
     }
@@ -3961,18 +4101,7 @@ class TravelReimbursementController extends Controller
             if (in_array((string) $att->file_name, $already, true)) {
                 continue;
             }
-            ReimbursementAttachment::create([
-                'reimbursement_id' => $idMain,
-                'module' => 'travel',
-                'detail_type' => 'reimbursement_travel',
-                'detail_id' => $travelId,
-                'file_name' => $att->file_name,
-                'original_name' => $att->original_name,
-                'doc_type' => $this->normalizeDocType($att->doc_type ?? null),
-                'mime_type' => $att->mime_type,
-                'file_size' => (int) $att->file_size,
-                'created_by' => auth()->id(),
-            ]);
+            $this->copyAttachmentTo($att, $idMain, 'reimbursement_travel', $travelId);
         }
     }
 
@@ -4034,20 +4163,7 @@ class TravelReimbursementController extends Controller
 
         if ($oldAttachments->isNotEmpty()) {
             foreach ($oldAttachments as $attachment) {
-                ReimbursementAttachment::create([
-                    'reimbursement_id' => $reimbursementId,
-                    'module' => 'travel',
-                    'detail_type' => 'reimbursement_travel_details',
-                    'detail_id' => $newDetailId,
-                    'file_name' => $attachment->file_name,
-                    'original_name' => $attachment->original_name,
-                    // See syncAttachmentsFromPreviousDetail(): the stored
-                    // Invoice-vs-Proof choice must survive a re-save.
-                    'doc_type' => $this->normalizeDocType($attachment->doc_type ?? null),
-                    'mime_type' => $attachment->mime_type,
-                    'file_size' => (int) $attachment->file_size,
-                    'created_by' => auth()->id(),
-                ]);
+                $this->copyAttachmentTo($attachment, $reimbursementId, 'reimbursement_travel_details', $newDetailId);
                 $keptFileNames[] = (string) $attachment->file_name;
             }
         }
@@ -4064,54 +4180,7 @@ class TravelReimbursementController extends Controller
     }
 
     /**
-     * Legacy per-day save: a row skipped for a blank cost type is not recreated,
-     * so its stored files used to become orphans (then re-attached by guesswork
-     * or lost). Keep them at day level instead.
-     */
-    private function keepAttachmentsOfSkippedRow(Request $request, int $rowIndex, int $idMain, int $travelId): void
-    {
-        if (!$this->attachmentTableReady()) {
-            return;
-        }
-        $q = ReimbursementAttachment::where('reimbursement_id', $idMain)
-            ->where('detail_type', 'reimbursement_travel_details');
-        $keep = collect((array) data_get($request->input('keep_attachment_ids', []), $rowIndex, []))
-            ->map(function ($v) { return (int) $v; })
-            ->filter(function ($v) { return $v > 0; })
-            ->all();
-        $oldId = $request->id_detail[$rowIndex] ?? '';
-        if (!empty($keep)) {
-            $q->whereIn('id', $keep);
-        } elseif ($oldId !== '' && ctype_digit((string) $oldId)) {
-            $q->where('detail_id', (int) $oldId);
-        } else {
-            return;
-        }
-        $already = ReimbursementAttachment::where('detail_type', 'reimbursement_travel')
-            ->where('detail_id', $travelId)->pluck('file_name')->all();
-        foreach ($q->orderBy('id')->get() as $att) {
-            if (in_array((string) $att->file_name, $already, true)) {
-                continue;
-            }
-            ReimbursementAttachment::create([
-                'reimbursement_id' => $idMain,
-                'module' => 'travel',
-                'detail_type' => 'reimbursement_travel',
-                'detail_id' => $travelId,
-                'file_name' => $att->file_name,
-                'original_name' => $att->original_name,
-                'doc_type' => $this->normalizeDocType($att->doc_type ?? null),
-                'mime_type' => $att->mime_type,
-                'file_size' => (int) $att->file_size,
-                'created_by' => auth()->id(),
-            ]);
-            $already[] = (string) $att->file_name;
-        }
-    }
-
-    /**
-     * Submission totals + BDC/Cash report for the bulk edit save -- same
-     * numbers updateItem() writes after saving one day.
+     * Submission totals + BDC/Cash report for the bulk edit save.
      */
     private function refreshTravelReimbursementReport(int $idMain): void
     {
@@ -4154,8 +4223,8 @@ class TravelReimbursementController extends Controller
     }
 
     /**
-     * Submission notifications for the bulk edit save -- same messages
-     * updateItem() sends when the owner's own edit re-submits (status 0).
+     * Submission notifications for the bulk edit save, when the owner's own edit
+     * re-submits the claim (status 0).
      */
     private function sendTravelSubmissionNotifications(int $idMain): void
     {
@@ -4349,7 +4418,7 @@ class TravelReimbursementController extends Controller
         DB::beginTransaction();
 
         try {
-            $reimbursement = Reimbursement::findOrFail($id_main);
+            $reimbursement = Reimbursement::whereKey($id_main)->lockForUpdate()->firstOrFail();
 
             if (!$this->canManageTravelTabs($reimbursement)) {
                 DB::rollback();
@@ -4366,13 +4435,21 @@ class TravelReimbursementController extends Controller
             }
 
             $details = ReimbursementTravelDetail::where('reimbursement_travel_id', $travel->id)->get();
-            foreach ($details as $detail) {
-                if (!empty($detail->evidence)) {
-                    $filePath = public_path('images/file_bukti/' . $detail->evidence);
-                    if (file_exists($filePath)) {
-                        @unlink($filePath);
-                    }
-                }
+            $files = $details->pluck('evidence');
+
+            // The day's attachments go with it. Left behind, they were taken for lost
+            // files by TravelAttachmentResolver and re-attached to another day's row.
+            if ($this->attachmentTableReady()) {
+                $attachments = ReimbursementAttachment::where('reimbursement_id', $id_main)
+                    ->where(function ($query) use ($travel, $details) {
+                        $query->where(function ($q) use ($travel) {
+                            $q->where('detail_type', 'reimbursement_travel')->where('detail_id', $travel->id);
+                        })->orWhere(function ($q) use ($details) {
+                            $q->where('detail_type', 'reimbursement_travel_details')->whereIn('detail_id', $details->pluck('id'));
+                        });
+                    });
+                $files = $files->merge($attachments->pluck('file_name'));
+                $attachments->delete();
             }
 
             ReimbursementTravelDetail::where('reimbursement_travel_id', $travel->id)->delete();
@@ -4383,7 +4460,17 @@ class TravelReimbursementController extends Controller
             if ($remainingTravelCount === 0) {
                 TravelTripRate::where('reimbursement_id', $id_main)->delete();
                 $reimbursement->delete();
+                ActivityLogger::log(
+                    'reimbursement-travel',
+                    'delete',
+                    'Reimbursement travel dihapus (hari terakhir dihapus)',
+                    $reimbursement->no_reimbursement,
+                    'reimbursement',
+                    $reimbursement->id,
+                    ['status' => $reimbursement->status]
+                );
                 DB::commit();
+                $this->deleteUnusedEvidenceFiles($files);
 
                 return redirect()->route('reimbursement-travel.index')->with(['success' => 'Tab travel berhasil dihapus']);
             }
@@ -4392,6 +4479,7 @@ class TravelReimbursementController extends Controller
             $nextTravelId = ReimbursementTravel::where('reimbursement_id', $id_main)->orderBy('id')->value('id');
 
             DB::commit();
+            $this->deleteUnusedEvidenceFiles($files);
 
             return redirect('reimbursement-travel/add-item/' . $id_main . '/' . $nextTravelId)->with(['success' => 'Tab travel berhasil dihapus']);
         } catch (\Exception $e) {
@@ -4401,6 +4489,27 @@ class TravelReimbursementController extends Controller
             DB::rollback();
             return redirect()->back()->withErrors(['Error ' . $e->getMessage()]);
         }
+    }
+
+    /** Removes evidence files from disk once nothing refers to them any more. Only call after the commit: a rollback cannot bring a file back. */
+    private function deleteUnusedEvidenceFiles($fileNames): void
+    {
+        foreach (collect($fileNames)->filter()->unique() as $fileName) {
+            $inUse = ReimbursementTravelDetail::where('evidence', $fileName)->exists()
+                || ($this->attachmentTableReady() && ReimbursementAttachment::where('file_name', $fileName)->exists());
+            $filePath = public_path('images/file_bukti/' . $fileName);
+            if (!$inUse && is_file($filePath)) {
+                @unlink($filePath);
+            }
+        }
+    }
+
+    /** A claim that is submitted again starts from the Head Dept: signatures given to the old amounts, and the old reject reason, no longer apply. */
+    private function clearPreviousApprovals(int $reimbursementId): void
+    {
+        Reimbursement::whereKey($reimbursementId)->update(
+            ApprovalRollback::columnsToReset(ApprovalRollback::STATUS_PENDING_HEAD_DEPT) + ['reject_reason' => null, 'reject_by' => null]
+        );
     }
 
     /**
@@ -4472,1221 +4581,6 @@ class TravelReimbursementController extends Controller
         // namun diarahkan ke UI tab add-item yang baru.
         return redirect('reimbursement-travel/add-item/' . $id);
     }
-
-    
-    public function updateInquiry(Request $request, $id)
-    {
-        $request->validate([
-            'currency_rate' => 'required|array|min:1',
-            'rate' => 'required|array|min:1',
-            'currency_rate.*' => 'required|string|max:32',
-            'rate.*' => 'required|string|max:80',
-        ], [
-            'currency_rate.required' => 'Minimal satu baris kurs (currency rate) wajib diisi.',
-            'rate.required' => 'Nilai kurs wajib diisi.',
-        ]);
-
-        $this->validateTravelReimbursementItemRequest($request, false);
-
-        // No standalone date-only block here -- a duplicate is only flagged
-        // when tanggal + No Invoice + Nominal ALL match an existing claim
-        // (business decision, Sep 2026), enforced per row by
-        // guardAgainstDuplicateRowInvoice().
-        $remark = $request->remark;
-        $reimbursement_department_id = $request->reimbursement_department_id;
-
-        //Update table reimbursement
-
-        $form_data = array(
-            'remark'        =>  $request->remark,
-            'reimbursement_department_id'        =>  $request->reimbursement_department_id,
-            'date'        =>  $request->date,
-        );
-
-        Reimbursement::whereId($id)->update($form_data);
-
-        //Update table travel_trip_rates
-
-        $count = count($request->currency_rate);
-        
-        $delete  = DB::select( "DELETE FROM travel_trip_rates WHERE reimbursement_id = ?", [$id]);
-        
-        for ($i=0; $i < $count; $i++) {
-          $new = new TravelTripRate;
-          $new->reimbursement_id = $id;
-          $new->currency = $request->currency_rate[$i];
-                    $new->rate = $this->normalizeExchangeRateValue($request->rate[$i] ?? '');
-          $new->save();
-        }
-        
-        //Update table  reimbursement_travel
-
-        $id_detail  = DB::select( "SELECT id FROM reimbursement_travel WHERE reimbursement_id = ?", [$id])['0']->id;
-        $ownerUserId = (int) (Reimbursement::whereId($id)->value('id_user') ?? 0);
-
-        $form_data = array(
-            'purpose'        =>  $request->remark,
-            'trip_type_id'        =>  $this->normalizeTripTypeId($request->trip_type_id),
-            'hotel_condition_id'        =>  $this->normalizeHotelConditionId($request->hotel_condition_id, $request->trip_type_id),
-            'start_time'        =>  $this->normalizeTravelTime($request->start_time, $request->trip_type_id),
-            'end_time'        =>  $this->normalizeTravelTime($request->end_time, $request->trip_type_id),
-            'allowance'        =>  $this->resolveTravelAllowanceForSave($request, (int) $id),
-        );
-
-        // Evidence/No. Invoice is captured ONCE per day (Step 1: Upload
-        // Evidence), not per expense-line row -- see store() and
-        // ReimbursementDuplicateGuard::findSameDayMessRelation(). The day
-        // row is updated in place (same id across saves), so "keep the
-        // existing evidence" when nothing new is uploaded/typed just means
-        // leaving no_invoice/reference_reimbursement_id/merchant_name and the
-        // existing ReimbursementAttachment rows (still tied to this same
-        // $id_detail) untouched -- no copy-forward needed like the old
-        // per-row recreate-every-save pattern required.
-        $dayUploadFiles = [];
-        $dayProofFile = $request->file('day_proof');
-        if ($dayProofFile instanceof UploadedFile) {
-            $dayUploadFiles[] = $dayProofFile;
-        }
-        $dayMainFile = $request->file('day_file');
-        if ($dayMainFile instanceof UploadedFile) {
-            $dayUploadFiles[] = $dayMainFile;
-        }
-        $dayReferenceInvoiceRaw = trim((string) $request->input('day_reference_invoice', ''));
-
-        $existingReferenceId = (int) (DB::table('reimbursement_travel')->where('id', $id_detail)->value('reference_reimbursement_id') ?? 0);
-        $dayInvoice = ['no_invoice' => '', 'reference_reimbursement_id' => $existingReferenceId > 0 ? $existingReferenceId : null];
-
-        if (!empty($dayUploadFiles) || $dayReferenceInvoiceRaw !== '') {
-            $this->guardAgainstDuplicateEvidenceFile($dayUploadFiles);
-            $dayInvoice = $this->resolveTravelRowInvoiceNumber(
-                $dayUploadFiles,
-                (int) $id_detail,
-                (string) $request->date,
-                DB::table('reimbursement_travel')->where('id', $id_detail)->value('total') ?? '',
-                $dayReferenceInvoiceRaw,
-                $ownerUserId,
-                (int) $id,
-                'reimbursement_travel'
-            );
-            $form_data['no_invoice'] = $dayInvoice['no_invoice'];
-            $form_data['reference_reimbursement_id'] = $dayInvoice['reference_reimbursement_id'];
-            $form_data['merchant_name'] = $request->input('merchant_name');
-
-            if (!empty($dayUploadFiles)) {
-                $this->appendUploadedAttachments(
-                    (int) $id,
-                    'travel',
-                    'reimbursement_travel',
-                    (int) $id_detail,
-                    $dayUploadFiles
-                );
-            }
-        } elseif ($request->filled('merchant_name')) {
-            $form_data['merchant_name'] = $request->input('merchant_name');
-        }
-
-        ReimbursementTravel::where('reimbursement_id', $id)->update($form_data);
-
-        //Update table  reimbursement_travel_details
-
-        $currencies = is_array($request->currency) ? $request->currency : [];
-        $count_ = count($currencies);
-
-        DB::select( "UPDATE reimbursement_travel_details SET status=0  WHERE reimbursement_travel_id = '$id_detail'");
-
-        for ($i=0; $i < $count_; $i++) {
-            $costTypeId = isset($request->cost_type_id[$i]) ? trim((string) $request->cost_type_id[$i]) : '';
-            if ($costTypeId === '') {
-                continue;
-            }
-
-            // A day resolved via reference-invoice (no own evidence upload)
-            // has nothing of its own to expense -- it's Allowance-only, same
-            // intent as the old per-row zeroExpenseForReferencedRow().
-            $isReferencedDay = $dayInvoice['reference_reimbursement_id'] !== null;
-
-            $new = new ReimbursementTravelDetail;
-            $new->reimbursement_id = $id;
-            $new->reimbursement_travel_id = $id_detail;
-            $new->cost_type_id = (int) $costTypeId;
-            $new->destination = $request->destination[$i] ?? '';
-            $new->remarks = $request->remarks[$i] ?? null;
-            $new->payment_type = $request->payment_type[$i] ?? '';
-            $new->currency = $request->currency[$i] ?? '';
-            $new->idr_rate = $isReferencedDay ? 0 : $this->normalizeTravelMoneyValue($request->idr_rate[$i] ?? '');
-            $new->amount = $isReferencedDay ? 0 : $this->normalizeTravelAmountValue($request->amount[$i] ?? '');
-            $new->tax = $isReferencedDay ? 0 : $this->normalizeTravelMoneyValue($request->tax[$i] ?? '0');
-            // NOT NULL, no default -- evidence now lives at day level (ReimbursementAttachment
-            // against the reimbursement_travel row), this column is intentionally left blank.
-            $new->evidence = '';
-            $new->status = 1;
-            $new->save();
-        }
-
-        $delete  = DB::select( "DELETE FROM reimbursement_travel_details WHERE reimbursement_travel_id = '$id_detail' AND status=0");
-
-        $this->syncTravelDayTotalAfterDetailsSave((int) $id_detail);
-
-        $total  = DB::select( "SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id=?", [$id])['0']->total;
-
-        $form_data = array(
-            'status'        =>  0,
-            'nominal_pengajuan' =>  $this->normalizeTravelMoneyValue($total ?? ''),
-        );
-
-        Reimbursement::where('id', $id)->update($form_data);
-
-
-        $id_max = DB::select( "SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id=?", [$id])['0']->id_max;
-        $travel_type = DB::select( "SELECT travel_type FROM reimbursement WHERE id=?", [$id])['0']->travel_type;
-
-        if ($travel_type=='Domestic') {
-            $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id=?", [$id])['0']->total;
-        } else {
-            // $allowance_ = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
-            // $rate = DB::select( DB::raw("SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id' AND currency='USD'"))['0']->rate;
-            // $allowance = $allowance_ * $rate; 
-            $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id=?", [$id])['0']->total;
-        }
-
-        $total_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC'", [$id])['0']->total;
-        $allowance_bdc = 0;
-        $simcard_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 8", [$id])['0']->total;
-        $flight_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 4", [$id])['0']->total;
-        $rentalcar_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 3", [$id])['0']->total;
-        $hotel_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 1", [$id])['0']->total;
-        $toll_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 5", [$id])['0']->total;
-        $gasoline_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 7", [$id])['0']->total;
-        $taxi_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 2", [$id])['0']->total;
-        $train_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 6", [$id])['0']->total;
-        $tax_bdc  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC'", [$id])['0']->total;
-        $others_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 9", [$id])['0']->total;
-
-        $total_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash'", [$id])['0']->total;
-        $allowance_cash = $allowance;
-        $simcard_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 8", [$id])['0']->total;
-        $flight_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 4", [$id])['0']->total;
-        $rentalcar_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 3", [$id])['0']->total;
-        $hotel_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 1", [$id])['0']->total;
-        $toll_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 5", [$id])['0']->total;
-        $gasoline_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 7", [$id])['0']->total;
-        $taxi_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 2", [$id])['0']->total;
-        $train_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 6", [$id])['0']->total;
-        $tax_cash  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash'", [$id])['0']->total;
-        $others_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 9", [$id])['0']->total;
-
-        $form_report = array(
-            'total_bdc'        =>  $total_bdc ?? 0,
-            'allowance_bdc'        =>  $allowance_bdc,
-            'simcard_bdc'        =>  $simcard_bdc ?? 0,
-            'flight_bdc'        =>  $flight_bdc ?? 0,
-            'rentalcar_bdc'        =>  $rentalcar_bdc ?? 0,
-            'hotel_bdc'        =>  $hotel_bdc ?? 0,
-            'toll_bdc'        =>  $toll_bdc ?? 0,
-            'gasoline_bdc'        =>  $gasoline_bdc ?? 0,
-            'taxi_bdc'        =>  $taxi_bdc ?? 0,
-            'train_bdc'        =>  $train_bdc ?? 0,
-            'tax_bdc'        =>  $tax_bdc ?? 0,
-            'others_bdc'        =>  $others_bdc ?? 0,
-            'total_cash'        =>  $total_cash ?? 0,
-            'allowance_cash'        =>  $allowance_cash,
-            'simcard_cash'        =>  $simcard_cash ?? 0,
-            'flight_cash'        =>  $flight_cash ?? 0,
-            'rentalcar_cash'        =>  $rentalcar_cash ?? 0,
-            'hotel_cash'        =>  $hotel_cash ?? 0,
-            'toll_cash'        =>  $toll_cash ?? 0,
-            'gasoline_cash'        =>  $gasoline_cash ?? 0,
-            'taxi_cash'        =>  $taxi_cash ?? 0,
-            'train_cash'        =>  $train_cash ?? 0,
-            'tax_cash'        =>  $tax_cash ?? 0,
-            'others_cash'        =>  $others_cash ?? 0,
-        ); 
-    
-        Reimbursement::whereId($id)->update($form_report);
-
-        $data = Reimbursement::find($id);
-        $user = \App\User::where('id', $data->id_user)->first();
-        $curl = \Curl::to('https://api.fonnte.com/send')
-            ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-            ->withData([
-                'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                'message' =>
-                    "Hai *" .
-                    $user->name .
-                    "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                    $data->no_reimbursement .
-                    "* sebesar *Rp " .
-                    number_format($data->nominal_pengajuan, 0, ',', '.') .
-                    "* telah diajukan kembali.\n\nSaat ini sedang menunggu Proses Verifikasi oleh Head Department.\n\nTerima kasih.
-                    \n\nKlik untuk melihat detail pengajuan : " .
-                    url('/reimbursement-travel/' . $data->id),
-            ])->post();
-
-        $dirops = \App\User::where('jabatan', 'Direktur Operasional')->where(function ($query) use ($user) {
-                $query->where('departmentId', $user->departmentId)->orWhere('departmentId', null);
-                })->get();
-
-        $id_approval  = $user->id_approval;
-        $approval = DB::select("SELECT * FROM users WHERE id='$id_approval'");
-
-        if (!empty($approval)) {
-            $curl = \Curl::to('https://api.fonnte.com/send')
-                ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                ->withData([
-                    'target' => FonnteMessenger::normalizePhone($approval[0]->phoneNumber),
-                    'message' =>
-                        "Hai *" .
-                        $approval[0]->name .
-                        "*,\n\nPengajuan reimbursement nama *".$user->name."*  dengan nomor *" .
-                        $data->no_reimbursement .
-                        "* sebesar *Rp " .
-                        number_format($data->nominal_pengajuan, 0, ',', '.') .
-                        "* telah diajukan kembali.\n\nSaat ini sedang menunggu Proses *Verifikasi Anda*.\n\nTerima kasih.\n\nKlik untuk melihat detail pengajuan : " .
-                        url('/reimbursement-travel/' . $data->id),
-                ])->post();
-        }
-        
-        return redirect('reimbursement-travel')->with(['success' => 'Reimbursement Berhasil Diajukan Kembali']);
-    }
-
-    public function updateItem(Request $request, $id_main, $id_travel)
-    {
-        $id_travel = $this->resolveActiveTravelId($request, (int) $id_main, (int) $id_travel);
-        $currentStatus = (int) (Reimbursement::whereId($id_main)->value('status') ?? 0);
-        $sendSubmissionNotifications = false;
-
-        if($request->id_user == $request->id_editor) {
-            $actions = $this->applyTravelFormActionFallback($currentStatus, $this->parseTravelFormActions());
-            $resolved = $this->resolveTravelItemSaveStatus($currentStatus, $actions);
-            $status = $resolved['status'];
-            $sendSubmissionNotifications = $resolved['sendSubmissionNotifications'];
-
-            if ($resolved['notif'] === 'redirect') {
-                $return = redirect('reimbursement-travel/add-item/'.$id_main.'?new=1');
-            } elseif ($status === 0 && $sendSubmissionNotifications) {
-                $return = redirect('reimbursement-travel')->with(['success' => $resolved['notif']]);
-            } else {
-                $return = redirect()->back()->with(['success' => $resolved['notif']]);
-            }
-        } else {
-            if (isset($_POST['save_item'])) {
-                $status = $currentStatus;
-                $return = redirect('reimbursement-travel/add-item/'.$id_main.'?new=1');
-            } else
-          
-			if (isset($_POST['save_owner'])) {
-                $status = 3;
-                $return = redirect()->back()->with(['success' => "Reimbursement Successfully Updated"]);
-            } else if (isset($_POST['edit_owner'])) {
-                $status = $currentStatus;
-                $return =  redirect()->to('reimbursement-travel/add-item/'.$id_main.'/'.$id_travel.'')->with('success', 'Reimbursement Successfully Updated');
-                //$return = redirect('reimbursement-travel-approval')->with(['success' => "Reimbursement Successfully Submitted"]);
-            } else if (isset($_POST['edit_finance'])) {
-                $status = ($currentStatus > 1) ? $currentStatus : 1;
-                $return =  redirect()->to('reimbursement-travel/add-item/'.$id_main.'/'.$id_travel.'')->with('success', 'Reimbursement Successfully Updated');
-                //$return = redirect()->back()->with(['success' => "Reimbursement Successfully Updated"]);
-            } else if (isset($_POST['save_finance'])) {
-                $status = 2;
-                $return = redirect('reimbursement-travel-approval')->with(['success' => "Reimbursement Successfully Submitted"]);
-            } else {
-                // Default update (button name did not reach $_POST): treat as an
-                // in-place update and return to the reimbursement-travel list, NOT
-                // the approval tab.
-                $status = $currentStatus;
-                $return = redirect('reimbursement-travel')->with(['success' => 'Reimbursement Successfully Updated']);
-            }
-
-
-        }
-
-        $this->validateTravelReimbursementItemRequest($request, $this->travelItemAllowIncompleteForm());
-
-        $remark = $request->remark;
-        $reimbursement_department_id = $request->reimbursement_department_id;
-
-        //Update table reimbursement
-
-        $form_data = array(
-            'remark'        =>  $request->remark,
-            'reimbursement_department_id'        =>  $request->reimbursement_department_id,
-            'date'        =>  $request->date,
-        );
-
-        Reimbursement::whereId($id_main)->update($form_data);
-
-        $this->syncTripRatesFromMainForm($request, (int) $id_main);
-
-        $tripRateMap = TravelTripRate::where('reimbursement_id', $id_main)
-            ->get()
-            ->mapWithKeys(function ($row) {
-                return [strtoupper((string) $row->currency) => (float) $row->rate];
-            })
-            ->toArray();
-
-        //Update table  reimbursement_travel
-
-        $form_data = array(
-            'date'        =>  $request->date,
-            'purpose'        =>  $request->purpose,
-            'trip_type_id'        =>  $this->normalizeTripTypeId($request->trip_type_id),
-            'hotel_condition_id'        =>  $this->normalizeHotelConditionId($request->hotel_condition_id, $request->trip_type_id),
-            'start_time'        =>  $this->normalizeTravelTime($request->start_time, $request->trip_type_id),
-            'end_time'        =>  $this->normalizeTravelTime($request->end_time, $request->trip_type_id),
-            'allowance'        =>  $this->resolveTravelAllowanceForSave($request, (int) $id_main),
-            'total'        =>  $this->normalizeTravelMoneyValue($request->nominal_pengajuan ?? ''),
-        );
-
-        ReimbursementTravel::where('id', $id_travel)->update($form_data);
-
-        //Update table  reimbursement_travel_details
-
-        $currencies = is_array($request->currency) ? $request->currency : [];
-        $count_ = count($currencies);
-        $allowIncomplete = $this->travelItemAllowIncompleteForm();
-        $draftFallbackCostTypeId = (int) (TravelType::min('id') ?: 0);
-        $ownerUserId = (int) (Reimbursement::whereId($id_main)->value('id_user') ?? 0);
-
-        $id_detail = $id_travel;
-        DB::select( "UPDATE reimbursement_travel_details SET status=0  WHERE reimbursement_travel_id = ?", [$id_detail]);
-
-        for ($i=0; $i < $count_; $i++) {
-            $costTypeId = isset($request->cost_type_id[$i]) ? trim((string) $request->cost_type_id[$i]) : '';
-            $hasUploadedEvidence = count($this->getUploadedFilesByRow($request, $i)) > 0;
-            if ($costTypeId === '') {
-                if ($allowIncomplete && $hasUploadedEvidence && $draftFallbackCostTypeId > 0) {
-                    $costTypeId = (string) $draftFallbackCostTypeId;
-                } else {
-                    $this->keepAttachmentsOfSkippedRow($request, $i, (int) $id_main, (int) $id_travel);
-                    continue;
-                }
-            }
-
-            $oldDetailId = 0;
-            $legacyEvidence = '';
-            $id_detail_ = $request->id_detail[$i] ?? '';
-            if ($id_detail_ !== '' && ctype_digit((string) $id_detail_)) {
-                $oldDetailId = (int) $id_detail_;
-                $rowEv = DB::select(
-                    'SELECT evidence FROM reimbursement_travel_details WHERE id = ? LIMIT 1',
-                    [$oldDetailId]
-                );
-                $legacyEvidence = !empty($rowEv) ? ($rowEv[0]->evidence ?? '') : '';
-            }
-
-            $currencyCode = strtoupper(trim((string) ($request->currency[$i] ?? '')));
-            if ($currencyCode === '') {
-                $currencyCode = 'IDR';
-            }
-            $amountValue = $this->normalizeTravelAmountValue($request->amount[$i] ?? '');
-
-            $this->guardAgainstDuplicateEvidenceFile($this->getUploadedFilesByRow($request, $i));
-            $rowInvoice = $this->resolveTravelRowInvoiceNumber(
-                $this->getUploadedFilesByRow($request, $i),
-                $oldDetailId > 0 ? $oldDetailId : null,
-                (string) $request->date,
-                $request->amount[$i] ?? '',
-                (string) ($request->reference_invoice[$i] ?? ''),
-                $ownerUserId,
-                (int) $id_main
-            );
-
-            $new = new ReimbursementTravelDetail;
-            $new->reimbursement_id = $id_main;
-            $new->reimbursement_travel_id = $id_detail;
-            $new->cost_type_id = (int) $costTypeId;
-            $new->destination = $request->destination[$i] ?? '';
-            $new->remarks = $request->remarks[$i] ?? null;
-            $new->payment_type = $request->payment_type[$i] ?? '';
-            $new->no_invoice = $rowInvoice['no_invoice'];
-            $new->reference_reimbursement_id = $rowInvoice['reference_reimbursement_id'];
-            $rateValue = ($currencyCode === 'IDR') ? 1.0 : ((float) ($tripRateMap[$currencyCode] ?? 0));
-            $computedIdrRate = $this->computeDetailIdrRate(
-                $amountValue,
-                $rateValue,
-                $currencyCode,
-                (string) ($request->payment_type[$i] ?? '')
-            );
-
-            $new->currency = $currencyCode;
-            $new->amount = $amountValue;
-            $new->idr_rate = $computedIdrRate;
-            $new->tax = $this->normalizeTravelMoneyValue($request->tax[$i] ?? '0');
-            $this->zeroExpenseForReferencedRow($new, $rowInvoice);
-            $new->evidence = '';
-            $new->status = 1;
-            $new->save();
-
-            $allAttachmentNames = $this->syncAttachmentsFromPreviousDetail(
-                $request,
-                $i,
-                (int) $id_main,
-                'travel',
-                'reimbursement_travel_details',
-                $oldDetailId,
-                (int) $new->id,
-                $legacyEvidence
-            );
-            $new->evidence = $allAttachmentNames[0] ?? '';
-            $new->save();
-        }
-
-        $delete  = DB::select( "DELETE FROM reimbursement_travel_details WHERE reimbursement_travel_id = ? AND status=0", [$id_detail]);
-
-        $this->syncTravelDayTotalAfterDetailsSave((int) $id_detail);
-
-        $total  = DB::select( "SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id=?", [$id_main])['0']->total;
-
-        $form_data = array(
-            'status'        =>  $status,
-            'nominal_pengajuan' =>  $this->normalizeTravelMoneyValue($total ?? ''),
-        );
-
-        Reimbursement::where('id', $id_main)->update($form_data);
-        $logRowReject = Reimbursement::find($id_main);
-        ActivityLogger::log(
-            'reimbursement-travel',
-            $status == 9 ? 'reject' : 'update',
-            $status == 9 ? 'Item reimbursement travel ditolak/diperbaharui' : 'Item reimbursement travel diperbaharui',
-            $logRowReject ? $logRowReject->no_reimbursement : null,
-            'reimbursement',
-            $id_main,
-            ['status' => $status]
-        );
-
-
-        $id_max = DB::select( "SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id=?", [$id_travel])['0']->id_max;
-        $travel_type = DB::select( "SELECT travel_type FROM reimbursement WHERE id=?", [$id_main])['0']->travel_type;
-
-        if ($travel_type=='Domestic') {
-            $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id=?", [$id_main])['0']->total;
-        } else {
-            // $allowance_ = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
-            // $rate = DB::select( DB::raw("SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'"))['0']->rate;
-            // $allowance = $allowance_ * $rate; 
-            $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id=?", [$id_main])['0']->total;
-
-        }
-
-        $total_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC'", [$id_main])['0']->total;
-        $allowance_bdc = 0;
-        $simcard_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 8", [$id_main])['0']->total;
-        $flight_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 4", [$id_main])['0']->total;
-        $rentalcar_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 3", [$id_main])['0']->total;
-        $hotel_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 1", [$id_main])['0']->total;
-        $toll_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 5", [$id_main])['0']->total;
-        $gasoline_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 7", [$id_main])['0']->total;
-        $taxi_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 2", [$id_main])['0']->total;
-        $train_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 6", [$id_main])['0']->total;
-        $tax_bdc  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC'", [$id_main])['0']->total;
-        $others_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 9", [$id_main])['0']->total;
-
-        $total_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash'", [$id_main])['0']->total;
-        $allowance_cash = $allowance;
-        $simcard_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 8", [$id_main])['0']->total;
-        $flight_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 4", [$id_main])['0']->total;
-        $rentalcar_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 3", [$id_main])['0']->total;
-        $hotel_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 1", [$id_main])['0']->total;
-        $toll_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 5", [$id_main])['0']->total;
-        $gasoline_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 7", [$id_main])['0']->total;
-        $taxi_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 2", [$id_main])['0']->total;
-        $train_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 6", [$id_main])['0']->total;
-        $tax_cash  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash'", [$id_main])['0']->total;
-        $others_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 9", [$id_main])['0']->total;
-
-        $form_report = array(
-            'total_bdc'        =>  $total_bdc ?? 0,
-            'allowance_bdc'        =>  $allowance_bdc,
-            'simcard_bdc'        =>  $simcard_bdc ?? 0,
-            'flight_bdc'        =>  $flight_bdc ?? 0,
-            'rentalcar_bdc'        =>  $rentalcar_bdc ?? 0,
-            'hotel_bdc'        =>  $hotel_bdc ?? 0,
-            'toll_bdc'        =>  $toll_bdc ?? 0,
-            'gasoline_bdc'        =>  $gasoline_bdc ?? 0,
-            'taxi_bdc'        =>  $taxi_bdc ?? 0,
-            'train_bdc'        =>  $train_bdc ?? 0,
-            'tax_bdc'        =>  $tax_bdc ?? 0,
-            'others_bdc'        =>  $others_bdc ?? 0,
-            'total_cash'        =>  $total_cash ?? 0,
-            'allowance_cash'        =>  $allowance_cash,
-            'simcard_cash'        =>  $simcard_cash ?? 0,
-            'flight_cash'        =>  $flight_cash ?? 0,
-            'rentalcar_cash'        =>  $rentalcar_cash ?? 0,
-            'hotel_cash'        =>  $hotel_cash ?? 0,
-            'toll_cash'        =>  $toll_cash ?? 0,
-            'gasoline_cash'        =>  $gasoline_cash ?? 0,
-            'taxi_cash'        =>  $taxi_cash ?? 0,
-            'train_cash'        =>  $train_cash ?? 0,
-            'tax_cash'        =>  $tax_cash ?? 0,
-            'others_cash'        =>  $others_cash ?? 0,
-        ); 
-    
-        Reimbursement::whereId($id_main)->update($form_report);
-        if($request->id_user == $request->id_editor) {
-          if ($sendSubmissionNotifications && $status === 0) {
-              $data = Reimbursement::find($id_main);
-              $user = \App\User::where('id', $data->id_user)->first();
-              $curl = \Curl::to('https://api.fonnte.com/send')
-                  ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                  ->withData([
-                      'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                      'message' =>
-                          "Hai *" .
-                          $user->name .
-                          "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                          $data->no_reimbursement .
-                          "* sebesar *Rp " .
-                          number_format($data->nominal_pengajuan, 0, ',', '.') .
-                          "* telah diajukan.\n\nSaat ini sedang menunggu Proses Verifikasi oleh Head Department.\n\nTerima kasih.
-                          \n\nKlik untuk melihat detail pengajuan : " .
-                          url('/reimbursement-travel/' . $data->id),
-                  ])->post();
-
-              $dirops = \App\User::where('jabatan', 'Direktur Operasional')->where(function ($query) use ($user) {
-                      $query->where('departmentId', $user->departmentId)->orWhere('departmentId', null);
-                      })->get();
-
-              $id_approval  = $user->id_approval;
-              $approval = DB::select("SELECT * FROM users WHERE id='$id_approval'");
-
-              if (!empty($approval)) {
-                  $curl = \Curl::to('https://api.fonnte.com/send')
-                      ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                      ->withData([
-                          'target' => FonnteMessenger::normalizePhone($approval[0]->phoneNumber),
-                          'message' =>
-                              "Hai *" .
-                              $approval[0]->name .
-                              "*,\n\nPengajuan reimbursement nama *".$user->name."* dengan nomor *" .
-                              $data->no_reimbursement .
-                              "* sebesar *Rp " .
-                              number_format($data->nominal_pengajuan, 0, ',', '.') .
-                              "* telah diajukan kembali.\n\nSaat ini sedang menunggu Proses *Verifikasi Anda*.\n\nTerima kasih.\n\nKlik untuk melihat detail pengajuan : " .
-                              url('/reimbursement-travel/' . $data->id),
-                      ])->post();
-              }
-          }
-        }
-
-        return $this->respondAfterTravelSave($request, $return);
-    }
-
-    public function updateItemReject(Request $request, $id_main, $id_travel)
-    {
-        $id_travel = $this->resolveActiveTravelId($request, (int) $id_main, (int) $id_travel);
-
-        $currentStatus = (int) (Reimbursement::whereId($id_main)->value('status') ?? 9);
-        $actions = $this->applyTravelFormActionFallback($currentStatus, $this->parseTravelFormActions());
-        $resolved = $this->resolveTravelItemSaveStatus($currentStatus, $actions);
-        $status = $resolved['status'];
-        $sendSubmissionNotifications = $resolved['sendSubmissionNotifications'];
-
-        if (isset($_POST['save_finance'])) {
-            $status = 1;
-            $sendSubmissionNotifications = false;
-            $return = back()->with(['success' => "Reimbursement Successfully Updated"]);
-        } elseif ($resolved['notif'] === 'redirect') {
-            $return = redirect('reimbursement-travel/add-item/'.$id_main.'?new=1');
-        } elseif ($sendSubmissionNotifications && $status === 0) {
-            $return = redirect('reimbursement-travel')->with(['success' => $resolved['notif']]);
-        } else {
-            $return = back()->with(['success' => $resolved['notif']]);
-        }
-
-        $this->validateTravelReimbursementItemRequest($request, $this->travelItemAllowIncompleteForm());
-
-        $remark = $request->remark;
-        $reimbursement_department_id = $request->reimbursement_department_id;
-
-        //Update table reimbursement
-
-        $form_data = array(
-            'remark'        =>  $request->remark,
-            'reimbursement_department_id'        =>  $request->reimbursement_department_id,
-            'date'        =>  $request->date,
-        );
-
-        Reimbursement::whereId($id_main)->update($form_data);
-
-        $this->syncTripRatesFromMainForm($request, (int) $id_main);
-
-        //Update table  reimbursement_travel
-
-        $form_data = array(
-            'date'        =>  $request->date,
-            'purpose'        =>  $request->purpose,
-            'trip_type_id'        =>  $this->normalizeTripTypeId($request->trip_type_id),
-            'hotel_condition_id'        =>  $this->normalizeHotelConditionId($request->hotel_condition_id, $request->trip_type_id),
-            'start_time'        =>  $this->normalizeTravelTime($request->start_time, $request->trip_type_id),
-            'end_time'        =>  $this->normalizeTravelTime($request->end_time, $request->trip_type_id),
-            'allowance'        =>  $this->resolveTravelAllowanceForSave($request, (int) $id_main),
-            'total'        =>  $this->normalizeTravelMoneyValue($request->nominal_pengajuan ?? ''),
-        );
-
-        ReimbursementTravel::where('id', $id_travel)->update($form_data);
-
-        //Update table  reimbursement_travel_details
-
-        $currencies = is_array($request->currency) ? $request->currency : [];
-        $count_ = count($currencies);
-        $ownerUserId = (int) (Reimbursement::whereId($id_main)->value('id_user') ?? 0);
-
-        $id_detail = $id_travel;
-        DB::select( "UPDATE reimbursement_travel_details SET status=0  WHERE reimbursement_travel_id = ?", [$id_detail]);
-
-        for ($i=0; $i < $count_; $i++) {
-            $costTypeId = isset($request->cost_type_id[$i]) ? trim((string) $request->cost_type_id[$i]) : '';
-            if ($costTypeId === '') {
-                $this->keepAttachmentsOfSkippedRow($request, $i, (int) $id_main, (int) $id_travel);
-                continue;
-            }
-
-            $oldDetailId = 0;
-            $legacyEvidence = '';
-            $id_detail_ = $request->id_detail[$i] ?? '';
-            if ($id_detail_ !== '' && ctype_digit((string) $id_detail_)) {
-                $oldDetailId = (int) $id_detail_;
-                $rowEv = DB::select(
-                    'SELECT evidence FROM reimbursement_travel_details WHERE id = ? LIMIT 1',
-                    [$oldDetailId]
-                );
-                $legacyEvidence = !empty($rowEv) ? ($rowEv[0]->evidence ?? '') : '';
-            }
-
-            $this->guardAgainstDuplicateEvidenceFile($this->getUploadedFilesByRow($request, $i));
-            $rowInvoice = $this->resolveTravelRowInvoiceNumber(
-                $this->getUploadedFilesByRow($request, $i),
-                $oldDetailId > 0 ? $oldDetailId : null,
-                (string) $request->date,
-                $request->amount[$i] ?? '',
-                (string) ($request->reference_invoice[$i] ?? ''),
-                $ownerUserId,
-                (int) $id_main
-            );
-
-            $new = new ReimbursementTravelDetail;
-            $new->reimbursement_id = $id_main;
-            $new->reimbursement_travel_id = $id_detail;
-            $new->cost_type_id = (int) $costTypeId;
-            $new->destination = $request->destination[$i] ?? '';
-            $new->remarks = $request->remarks[$i] ?? null;
-            $new->payment_type = $request->payment_type[$i] ?? '';
-            $new->no_invoice = $rowInvoice['no_invoice'];
-            $new->reference_reimbursement_id = $rowInvoice['reference_reimbursement_id'];
-            $new->currency = $request->currency[$i] ?? '';
-            $new->idr_rate = $this->normalizeTravelMoneyValue($request->idr_rate[$i] ?? '');
-            $new->amount = $this->normalizeTravelAmountValue($request->amount[$i] ?? '');
-            $new->tax = $this->normalizeTravelMoneyValue($request->tax[$i] ?? '0');
-            $this->zeroExpenseForReferencedRow($new, $rowInvoice);
-            $new->evidence = '';
-            $new->status = 1;
-            $new->save();
-
-            $allAttachmentNames = $this->syncAttachmentsFromPreviousDetail(
-                $request,
-                $i,
-                (int) $id_main,
-                'travel',
-                'reimbursement_travel_details',
-                $oldDetailId,
-                (int) $new->id,
-                $legacyEvidence
-            );
-            $new->evidence = $allAttachmentNames[0] ?? '';
-            $new->save();
-        }
-
-        $delete  = DB::select( "DELETE FROM reimbursement_travel_details WHERE reimbursement_travel_id = ? AND status=0", [$id_detail]);
-
-        $this->syncTravelDayTotalAfterDetailsSave((int) $id_detail);
-
-        $total  = DB::select( "SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id=?", [$id_main])['0']->total;
-
-        $form_data = array(
-            'status'        =>  $status,
-            'nominal_pengajuan' =>  $this->normalizeTravelMoneyValue($total ?? ''),
-        );
-
-        Reimbursement::where('id', $id_main)->update($form_data);
-        $logRowApproval = Reimbursement::find($id_main);
-        ActivityLogger::log(
-            'reimbursement-travel',
-            'approve',
-            'Item reimbursement travel disetujui/diperbaharui',
-            $logRowApproval ? $logRowApproval->no_reimbursement : null,
-            'reimbursement',
-            $id_main,
-            ['status' => $status]
-        );
-
-
-        $id_max = DB::select( "SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id=?", [$id_travel])['0']->id_max;
-        $travel_type = DB::select( "SELECT travel_type FROM reimbursement WHERE id=?", [$id_main])['0']->travel_type;
-
-        if ($travel_type=='Domestic') {
-            $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id=?", [$id_main])['0']->total;
-        } else {
-            // $allowance_ = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
-            // $rate = DB::select( DB::raw("SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'"))['0']->rate;
-            // $allowance = $allowance_ * $rate; 
-            $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id=?", [$id_main])['0']->total;
-
-        }
-
-        $total_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC'", [$id_main])['0']->total;
-        $allowance_bdc = 0;
-        $simcard_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 8", [$id_main])['0']->total;
-        $flight_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 4", [$id_main])['0']->total;
-        $rentalcar_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 3", [$id_main])['0']->total;
-        $hotel_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 1", [$id_main])['0']->total;
-        $toll_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 5", [$id_main])['0']->total;
-        $gasoline_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 7", [$id_main])['0']->total;
-        $taxi_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 2", [$id_main])['0']->total;
-        $train_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 6", [$id_main])['0']->total;
-        $tax_bdc  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC'", [$id_main])['0']->total;
-        $others_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 9", [$id_main])['0']->total;
-
-        $total_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash'", [$id_main])['0']->total;
-        $allowance_cash = $allowance;
-        $simcard_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 8", [$id_main])['0']->total;
-        $flight_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 4", [$id_main])['0']->total;
-        $rentalcar_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 3", [$id_main])['0']->total;
-        $hotel_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 1", [$id_main])['0']->total;
-        $toll_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 5", [$id_main])['0']->total;
-        $gasoline_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 7", [$id_main])['0']->total;
-        $taxi_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 2", [$id_main])['0']->total;
-        $train_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 6", [$id_main])['0']->total;
-        $tax_cash  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash'", [$id_main])['0']->total;
-        $others_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 9", [$id_main])['0']->total;
-
-        $form_report = array(
-            'total_bdc'        =>  $total_bdc ?? 0,
-            'allowance_bdc'        =>  $allowance_bdc,
-            'simcard_bdc'        =>  $simcard_bdc ?? 0,
-            'flight_bdc'        =>  $flight_bdc ?? 0,
-            'rentalcar_bdc'        =>  $rentalcar_bdc ?? 0,
-            'hotel_bdc'        =>  $hotel_bdc ?? 0,
-            'toll_bdc'        =>  $toll_bdc ?? 0,
-            'gasoline_bdc'        =>  $gasoline_bdc ?? 0,
-            'taxi_bdc'        =>  $taxi_bdc ?? 0,
-            'train_bdc'        =>  $train_bdc ?? 0,
-            'tax_bdc'        =>  $tax_bdc ?? 0,
-            'others_bdc'        =>  $others_bdc ?? 0,
-            'total_cash'        =>  $total_cash ?? 0,
-            'allowance_cash'        =>  $allowance_cash,
-            'simcard_cash'        =>  $simcard_cash ?? 0,
-            'flight_cash'        =>  $flight_cash ?? 0,
-            'rentalcar_cash'        =>  $rentalcar_cash ?? 0,
-            'hotel_cash'        =>  $hotel_cash ?? 0,
-            'toll_cash'        =>  $toll_cash ?? 0,
-            'gasoline_cash'        =>  $gasoline_cash ?? 0,
-            'taxi_cash'        =>  $taxi_cash ?? 0,
-            'train_cash'        =>  $train_cash ?? 0,
-            'tax_cash'        =>  $tax_cash ?? 0,
-            'others_cash'        =>  $others_cash ?? 0,
-        ); 
-    
-        Reimbursement::whereId($id_main)->update($form_report);
-      
-        if ($sendSubmissionNotifications && $status === 0) {
-              $data = Reimbursement::find($id_main);
-              $user = \App\User::where('id', $data->id_user)->first();
-              $curl = \Curl::to('https://api.fonnte.com/send')
-                  ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                  ->withData([
-                      'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                      'message' =>
-                          "Hai *" .
-                          $user->name .
-                          "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                          $data->no_reimbursement .
-                          "* sebesar *Rp " .
-                          number_format($data->nominal_pengajuan, 0, ',', '.') .
-                          "* telah diajukan kembali.\n\nSaat ini sedang menunggu Proses Verifikasi oleh Head Department.\n\nTerima kasih.
-                          \n\nKlik untuk melihat detail pengajuan : " .
-                          url('/reimbursement-travel/' . $data->id),
-                  ])->post();
-
-              $dirops = \App\User::where('jabatan', 'Direktur Operasional')->where(function ($query) use ($user) {
-                      $query->where('departmentId', $user->departmentId)->orWhere('departmentId', null);
-                      })->get();
-
-              $id_approval  = $user->id_approval;
-              $approval = DB::select("SELECT * FROM users WHERE id='$id_approval'");
-
-              if (!empty($approval)) {
-                  $curl = \Curl::to('https://api.fonnte.com/send')
-                      ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                      ->withData([
-                          'target' => FonnteMessenger::normalizePhone($approval[0]->phoneNumber),
-                          'message' =>
-                              "Hai *" .
-                              $approval[0]->name .
-                              "*,\n\nPengajuan reimbursement nama *".$user->name."* dengan nomor *" .
-                              $data->no_reimbursement .
-                              "* sebesar *Rp " .
-                              number_format($data->nominal_pengajuan, 0, ',', '.') .
-                              "* telah diajukan kembali.\n\nSaat ini sedang menunggu Proses *Verifikasi Anda*.\n\nTerima kasih.\n\nKlik untuk melihat detail pengajuan : " .
-                              url('/reimbursement-travel/' . $data->id),
-                      ])->post();
-              }
-        }
-
-        return $this->respondAfterTravelSave($request, $return);
-    }
-
-    public function updateItemApproval(Request $request, $id_main, $id_travel)
-    {
-        $id_travel = $this->resolveActiveTravelId($request, (int) $id_main, (int) $id_travel);
-
-        $currentStatus = (int) (Reimbursement::whereId($id_main)->value('status') ?? 0);
-        $user = auth()->user();
-        $jabatan = (string) $user->jabatan;
-
-        if ($jabatan === 'Direktur Operasional') {
-            $status = 1;
-        } elseif (in_array($jabatan, ['Finance', 'HR', 'HR GA'], true)) {
-            $status = 2;
-        } elseif ($jabatan === 'Finance Supervisor' && $currentStatus === 2) {
-            $status = 11;
-        } elseif (in_array($jabatan, ['Finance Manager', 'Owner'], true) && $currentStatus === 11) {
-            $status = 3;
-        } elseif ($jabatan === 'Owner' && $currentStatus === 2) {
-            $status = 3;
-        } else {
-            $status = $currentStatus > 0 ? $currentStatus : 3;
-        }
-
-        $this->validateTravelReimbursementItemRequest($request, $this->travelItemAllowIncompleteForm());
-
-        $remark = $request->remark;
-        $reimbursement_department_id = $request->reimbursement_department_id;
-
-        //Update table reimbursement
-
-        $form_data = array(
-            'remark'        =>  $request->remark,
-            'reimbursement_department_id'        =>  $request->reimbursement_department_id,
-            'date'        =>  $request->date,
-        );
-
-        Reimbursement::whereId($id_main)->update($form_data);
-
-        $this->syncTripRatesFromMainForm($request, (int) $id_main);
-
-        //Update table  reimbursement_travel
-
-        $form_data = array(
-            'date'        =>  $request->date,
-            'purpose'        =>  $request->purpose,
-            'trip_type_id'        =>  $this->normalizeTripTypeId($request->trip_type_id),
-            'hotel_condition_id'        =>  $this->normalizeHotelConditionId($request->hotel_condition_id, $request->trip_type_id),
-            'start_time'        =>  $this->normalizeTravelTime($request->start_time, $request->trip_type_id),
-            'end_time'        =>  $this->normalizeTravelTime($request->end_time, $request->trip_type_id),
-            'allowance'        =>  $this->resolveTravelAllowanceForSave($request, (int) $id_main),
-            'total'        =>  $this->normalizeTravelMoneyValue($request->nominal_pengajuan ?? ''),
-        );
-
-        ReimbursementTravel::where('id', $id_travel)->update($form_data);
-
-        //Update table  reimbursement_travel_details
-
-        $currencies = is_array($request->currency) ? $request->currency : [];
-        $count_ = count($currencies);
-        $ownerUserId = (int) (Reimbursement::whereId($id_main)->value('id_user') ?? 0);
-
-        $id_detail = $id_travel;
-        DB::select( "UPDATE reimbursement_travel_details SET status=0  WHERE reimbursement_travel_id = ?", [$id_detail]);
-
-        for ($i=0; $i < $count_; $i++) {
-            $costTypeId = isset($request->cost_type_id[$i]) ? trim((string) $request->cost_type_id[$i]) : '';
-            if ($costTypeId === '') {
-                $this->keepAttachmentsOfSkippedRow($request, $i, (int) $id_main, (int) $id_travel);
-                continue;
-            }
-
-            $oldDetailId = 0;
-            $legacyEvidence = '';
-            $id_detail_ = $request->id_detail[$i] ?? '';
-            if ($id_detail_ !== '' && ctype_digit((string) $id_detail_)) {
-                $oldDetailId = (int) $id_detail_;
-                $rowEv = DB::select(
-                    'SELECT evidence FROM reimbursement_travel_details WHERE id = ? LIMIT 1',
-                    [$oldDetailId]
-                );
-                $legacyEvidence = !empty($rowEv) ? ($rowEv[0]->evidence ?? '') : '';
-            }
-
-            $this->guardAgainstDuplicateEvidenceFile($this->getUploadedFilesByRow($request, $i));
-            $rowInvoice = $this->resolveTravelRowInvoiceNumber(
-                $this->getUploadedFilesByRow($request, $i),
-                $oldDetailId > 0 ? $oldDetailId : null,
-                (string) $request->date,
-                $request->amount[$i] ?? '',
-                (string) ($request->reference_invoice[$i] ?? ''),
-                $ownerUserId,
-                (int) $id_main
-            );
-
-            $new = new ReimbursementTravelDetail;
-            $new->reimbursement_id = $id_main;
-            $new->reimbursement_travel_id = $id_detail;
-            $new->cost_type_id = (int) $costTypeId;
-            $new->destination = $request->destination[$i] ?? '';
-            $new->remarks = $request->remarks[$i] ?? null;
-            $new->payment_type = $request->payment_type[$i] ?? '';
-            $new->no_invoice = $rowInvoice['no_invoice'];
-            $new->reference_reimbursement_id = $rowInvoice['reference_reimbursement_id'];
-            $new->currency = $request->currency[$i] ?? '';
-            $new->idr_rate = $this->normalizeTravelMoneyValue($request->idr_rate[$i] ?? '');
-            $new->amount = $this->normalizeTravelAmountValue($request->amount[$i] ?? '');
-            $new->tax = $this->normalizeTravelMoneyValue($request->tax[$i] ?? '0');
-            $this->zeroExpenseForReferencedRow($new, $rowInvoice);
-            $new->evidence = '';
-            $new->status = 1;
-            $new->save();
-
-            $allAttachmentNames = $this->syncAttachmentsFromPreviousDetail(
-                $request,
-                $i,
-                (int) $id_main,
-                'travel',
-                'reimbursement_travel_details',
-                $oldDetailId,
-                (int) $new->id,
-                $legacyEvidence
-            );
-            $new->evidence = $allAttachmentNames[0] ?? '';
-            $new->save();
-        }
-
-        $delete  = DB::select( "DELETE FROM reimbursement_travel_details WHERE reimbursement_travel_id = ? AND status=0", [$id_detail]);
-
-        $this->syncTravelDayTotalAfterDetailsSave((int) $id_detail);
-
-        $total  = DB::select( "SELECT sum(total) as total FROM reimbursement_travel WHERE reimbursement_id=?", [$id_main])['0']->total;
-
-        $form_data = array(
-            'status'        =>  $status,
-            'nominal_pengajuan' =>  $this->normalizeTravelMoneyValue($total ?? ''),
-        );
-
-        if ($status === 1 && $jabatan === 'Direktur Operasional') {
-            $form_data['mengetahui_op'] = $user->name;
-        } elseif ($status === 2 && in_array($jabatan, ['Finance', 'HR', 'HR GA'], true)) {
-            $form_data['mengetahui_finance'] = $user->name;
-        } elseif ($status === 11 && $jabatan === 'Finance Supervisor') {
-            $form_data['menyetujui_finance_supervisor'] = $user->name;
-        } elseif ($status === 3 && in_array($jabatan, ['Finance Manager', 'Owner'], true)) {
-            $form_data['mengetahui_owner'] = $user->name;
-        }
-
-        Reimbursement::where('id', $id_main)->update($form_data);
-
-
-        $id_max = DB::select( "SELECT max(id) as id_max FROM reimbursement_travel WHERE reimbursement_id=?", [$id_travel])['0']->id_max;
-        $travel_type = DB::select( "SELECT travel_type FROM reimbursement WHERE id=?", [$id_main])['0']->travel_type;
-
-        if ($travel_type=='Domestic') {
-            $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id=?", [$id_main])['0']->total;
-        } else {
-            // $allowance_ = DB::select( DB::raw("SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id='$id_main'"))['0']->total;
-            // $rate = DB::select( DB::raw("SELECT rate FROM travel_trip_rates WHERE reimbursement_id='$id_main' AND currency='USD'"))['0']->rate;
-            // $allowance = $allowance_ * $rate; 
-            $allowance = DB::select( "SELECT sum(allowance) AS total FROM reimbursement_travel WHERE reimbursement_id=?", [$id_main])['0']->total;
-
-        }
-
-        $total_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC'", [$id_main])['0']->total;
-        $allowance_bdc = 0;
-        $simcard_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 8", [$id_main])['0']->total;
-        $flight_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 4", [$id_main])['0']->total;
-        $rentalcar_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 3", [$id_main])['0']->total;
-        $hotel_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 1", [$id_main])['0']->total;
-        $toll_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 5", [$id_main])['0']->total;
-        $gasoline_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 7", [$id_main])['0']->total;
-        $taxi_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 2", [$id_main])['0']->total;
-        $train_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 6", [$id_main])['0']->total;
-        $tax_bdc  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC'", [$id_main])['0']->total;
-        $others_bdc  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='BDC' AND cost_type_id = 9", [$id_main])['0']->total;
-
-        $total_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash'", [$id_main])['0']->total;
-        $allowance_cash = $allowance;
-        $simcard_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 8", [$id_main])['0']->total;
-        $flight_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 4", [$id_main])['0']->total;
-        $rentalcar_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 3", [$id_main])['0']->total;
-        $hotel_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 1", [$id_main])['0']->total;
-        $toll_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 5", [$id_main])['0']->total;
-        $gasoline_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 7", [$id_main])['0']->total;
-        $taxi_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 2", [$id_main])['0']->total;
-        $train_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 6", [$id_main])['0']->total;
-        $tax_cash  = DB::select( "SELECT sum(tax) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash'", [$id_main])['0']->total;
-        $others_cash  = DB::select( "SELECT sum(idr_rate) AS total FROM reimbursement_travel_details WHERE reimbursement_id=? AND payment_type='Cash' AND cost_type_id = 9", [$id_main])['0']->total;
-
-        $form_report = array(
-            'total_bdc'        =>  $total_bdc ?? 0,
-            'allowance_bdc'        =>  $allowance_bdc,
-            'simcard_bdc'        =>  $simcard_bdc ?? 0,
-            'flight_bdc'        =>  $flight_bdc ?? 0,
-            'rentalcar_bdc'        =>  $rentalcar_bdc ?? 0,
-            'hotel_bdc'        =>  $hotel_bdc ?? 0,
-            'toll_bdc'        =>  $toll_bdc ?? 0,
-            'gasoline_bdc'        =>  $gasoline_bdc ?? 0,
-            'taxi_bdc'        =>  $taxi_bdc ?? 0,
-            'train_bdc'        =>  $train_bdc ?? 0,
-            'tax_bdc'        =>  $tax_bdc ?? 0,
-            'others_bdc'        =>  $others_bdc ?? 0,
-            'total_cash'        =>  $total_cash ?? 0,
-            'allowance_cash'        =>  $allowance_cash,
-            'simcard_cash'        =>  $simcard_cash ?? 0,
-            'flight_cash'        =>  $flight_cash ?? 0,
-            'rentalcar_cash'        =>  $rentalcar_cash ?? 0,
-            'hotel_cash'        =>  $hotel_cash ?? 0,
-            'toll_cash'        =>  $toll_cash ?? 0,
-            'gasoline_cash'        =>  $gasoline_cash ?? 0,
-            'taxi_cash'        =>  $taxi_cash ?? 0,
-            'train_cash'        =>  $train_cash ?? 0,
-            'tax_cash'        =>  $tax_cash ?? 0,
-            'others_cash'        =>  $others_cash ?? 0,
-        ); 
-    
-        Reimbursement::whereId($id_main)->update($form_report);
-        
-        $data = Reimbursement::find($id_main);
-        $applicant = \App\User::where('id', $data->id_user)->first();
-
-        if (auth()->user()->jabatan=='Direktur Operasional') {
-            $curl = \Curl::to('https://api.fonnte.com/send')
-            ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-            ->withData([
-                'target' => FonnteMessenger::normalizePhone($applicant->phoneNumber),
-                'message' =>
-                    "Hai *" .
-                    $applicant->name .
-                    "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                    $data->no_reimbursement .
-                    "* sebesar *Rp " .
-                    number_format($data->nominal_pengajuan, 0, ',', '.') .
-                    "* telah diterima oleh *" .
-                    auth()->user()->name  .
-                    " (Head Department)* .\n\nSaat ini sedang menunggu Proses Verifikasi oleh HR GA.\n\nTerima kasih.
-                       \n\nKlik untuk melihat detail pengajuan : " .
-                    url('/reimbursement-driver/' . $data->id),
-            ])
-            ->post();
-
-            $hr_ga = DB::select("SELECT * FROM users WHERE jabatan='Finance'");
-
-            foreach($hr_ga as $hr) {
-
-                $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($hr->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $hr->name .
-                            "*,\n\nPengajuan reimbursement nama *".$applicant->name."* dengan nomor *" .
-                            $data->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($data->nominal_pengajuan, 0, ',', '.') .
-                            "* telah diterima oleh Head Department.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.\n\nTerima kasih.
-                             \n\nKlik untuk melihat detail pengajuan : " .
-                            url('/reimbursement-driver/' . $data->id),
-                    ])
-                    ->post();
-            }
-        }
-
-        if (auth()->user()->jabatan=='Finance' || auth()->user()->jabatan=='Finance Supervisor') {
-            $curl = \Curl::to('https://api.fonnte.com/send')
-            ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-            ->withData([
-                'target' => FonnteMessenger::normalizePhone($applicant->phoneNumber),
-                'message' =>
-                    "Hai *" .
-                    $applicant->name .
-                    "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                    $data->no_reimbursement .
-                    "* sebesar *Rp " .
-                    number_format($data->nominal_pengajuan, 0, ',', '.') .
-                    "* telah diterima oleh *" .
-                    auth()->user()->name  .
-                    " (HR GA)* .\n\nSaat ini sedang menunggu Proses Verifikasi oleh Finance Supervisor.\n\nTerima kasih.
-                       \n\nKlik untuk melihat detail pengajuan : " .
-                    url('/reimbursement-driver/' . $data->id),
-            ])
-            ->post();
-
-            $finance = DB::select("SELECT * FROM users WHERE jabatan='Owner'");
-
-            foreach($finance as $fn) {
-
-                $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($fn->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $fn->name .
-                            "*,\n\nPengajuan reimbursement nama *".$applicant->name."* dengan nomor *" .
-                            $data->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($data->nominal_pengajuan, 0, ',', '.') .
-                            "* telah diterima oleh Finance.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.\n\nTerima kasih.
-                             \n\nKlik untuk melihat detail pengajuan : " .
-                            url('/reimbursement-driver/' . $data->id),
-                    ])
-                    ->post();
-            }
-        }
-
-        if (auth()->user()->jabatan=='Owner') {
-            $curl = \Curl::to('https://api.fonnte.com/send')
-            ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-            ->withData([
-                'target' => FonnteMessenger::normalizePhone($applicant->phoneNumber),
-                'message' =>
-                    "Hai *" .
-                    $applicant->name .
-                    "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                    $data->no_reimbursement .
-                    "* sebesar *Rp " .
-                    number_format($data->nominal_pengajuan, 0, ',', '.') .
-                    "* telah diterima oleh *" .
-                    auth()->user()->name  .
-                    " (Finance)* .\n\nSaat ini sedang menunggu Proses Pencairan oleh Finance.\n\nTerima kasih.
-                       \n\nKlik untuk melihat detail pengajuan : " .
-                    url('/reimbursement-driver/' . $data->id),
-            ])
-            ->post();
-
-            $finance = DB::select("SELECT * FROM users WHERE jabatan='Owner'");
-
-            foreach($finance as $fn) {
-
-                $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($fn->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $fn->name .
-                            "*,\n\nPengajuan reimbursement nama *".$applicant->name."* dengan nomor *" .
-                            $data->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($data->nominal_pengajuan, 0, ',', '.') .
-                            "* telah disetujui oleh Finance.\n\nSilahkan lakukan proses Pencairan.\n\nTerima kasih.
-                             \n\nKlik untuk melihat detail pengajuan : " .
-                            url('/reimbursement-driver/' . $data->id),
-                    ])
-                    ->post();
-            }
-        }
-        
-        return $this->respondAfterTravelSave($request, redirect('reimbursement-travel-approval')->with(['success' => "Reimbursement Successfully Submitted"]));
-    }
-
-    
     
     function approve(Request $requset, $id) {
         $data = Reimbursement::find($id);
@@ -5745,218 +4639,51 @@ class TravelReimbursementController extends Controller
 
     function print(Request $request) {
 
+        // Hanya klaim Travel: jenis lain tidak punya baris reimbursement_travel.
+        $data = Reimbursement::select('*', 'reimbursement.date AS tgl')
+            ->where('reimbursement.reimbursement_type', 2)
+            ->orderBy('reimbursement.no_reimbursement','desc');
+        $user = auth()->user();
+
         if (isset($request->selected)) {
 
-            $selected =  explode(',', $request->selected);
-            $data = Reimbursement::select('*', 'reimbursement.date AS tgl')->orderBy('reimbursement.no_reimbursement','desc')->whereIn('id', $selected);
-            $head_dept = $data->first()->mengetahui_op;
-          
-            $bdc = Reimbursement::selectRaw('SUM(total_bdc) as total')->whereIn('id', $selected);
-            $allowance_bdc = Reimbursement::selectRaw('SUM(allowance_bdc) as total')->whereIn('id', $selected); 
-            $simcard_bdc = Reimbursement::selectRaw('SUM(simcard_bdc) as total')->whereIn('id', $selected); 
-            $flight_bdc = Reimbursement::selectRaw('SUM(flight_bdc) as total')->whereIn('id', $selected); 
-            $rentalcar_bdc = Reimbursement::selectRaw('SUM(rentalcar_bdc) as total')->whereIn('id', $selected); 
-            $hotel_bdc = Reimbursement::selectRaw('SUM(hotel_bdc) as total')->whereIn('id', $selected); 
-            $toll_bdc = Reimbursement::selectRaw('SUM(toll_bdc) as total')->whereIn('id', $selected); 
-            $gasoline_bdc = Reimbursement::selectRaw('SUM(gasoline_bdc) as total')->whereIn('id', $selected); 
-            $taxi_bdc = Reimbursement::selectRaw('SUM(taxi_bdc) as total')->whereIn('id', $selected); 
-            $train_bdc = Reimbursement::selectRaw('SUM(train_bdc) as total')->whereIn('id', $selected); 
-            $tax_bdc = Reimbursement::selectRaw('SUM(tax_bdc) as total')->whereIn('id', $selected); 
-            $others_bdc = Reimbursement::selectRaw('SUM(others_bdc) as total')->whereIn('id', $selected); 
-            $total_cash = Reimbursement::selectRaw('SUM(total_cash) as total')->whereIn('id', $selected); 
-            $allowance_cash = Reimbursement::selectRaw('SUM(allowance_cash) as total')->whereIn('id', $selected); 
-            $simcard_cash = Reimbursement::selectRaw('SUM(simcard_cash) as total')->whereIn('id', $selected); 
-            $flight_cash = Reimbursement::selectRaw('SUM(flight_cash) as total')->whereIn('id', $selected); 
-            $rentalcar_cash = Reimbursement::selectRaw('SUM(rentalcar_cash) as total')->whereIn('id', $selected); 
-            $hotel_cash = Reimbursement::selectRaw('SUM(hotel_cash) as total')->whereIn('id', $selected); 
-            $toll_cash = Reimbursement::selectRaw('SUM(toll_cash) as total')->whereIn('id', $selected); 
-            $gasoline_cash = Reimbursement::selectRaw('SUM(gasoline_cash) as total')->whereIn('id', $selected); 
-            $taxi_cash = Reimbursement::selectRaw('SUM(taxi_cash) as total')->whereIn('id', $selected); 
-            $train_cash = Reimbursement::selectRaw('SUM(train_cash) as total')->whereIn('id', $selected); 
-            $tax_cash = Reimbursement::selectRaw('SUM(tax_cash) as total')->whereIn('id', $selected); 
-            $others_cash = Reimbursement::selectRaw('SUM(others_cash) as total')->whereIn('id', $selected); 
-
+            $data = $data->whereIn('id', array_map('intval', explode(',', $request->selected)));
+            abort_unless($data->get()->every(function ($claim) use ($user) {
+                return ClaimAccess::canView($user, $claim);
+            }), 403);
+            $head_dept = optional($data->first())->mengetahui_op;
 
         } else {
 
-            $data = Reimbursement::select('*', 'reimbursement.date AS tgl')->orderBy('reimbursement.no_reimbursement','desc');
-            $id_user = $_GET['driver'];
-            $head_dept = DB::select( "SELECT nama_approval FROM users WHERE id = ?", [$id_user])['0']->nama_approval;
-            $bdc = Reimbursement::selectRaw('SUM(total_bdc) as total');
-            $allowance_bdc = Reimbursement::selectRaw('SUM(allowance_bdc) as total'); 
-            $simcard_bdc = Reimbursement::selectRaw('SUM(simcard_bdc) as total'); 
-            $flight_bdc = Reimbursement::selectRaw('SUM(flight_bdc) as total'); 
-            $rentalcar_bdc = Reimbursement::selectRaw('SUM(rentalcar_bdc) as total'); 
-            $hotel_bdc = Reimbursement::selectRaw('SUM(hotel_bdc) as total'); 
-            $toll_bdc = Reimbursement::selectRaw('SUM(toll_bdc) as total'); 
-            $gasoline_bdc = Reimbursement::selectRaw('SUM(gasoline_bdc) as total'); 
-            $taxi_bdc = Reimbursement::selectRaw('SUM(taxi_bdc) as total'); 
-            $train_bdc = Reimbursement::selectRaw('SUM(train_bdc) as total'); 
-            $tax_bdc = Reimbursement::selectRaw('SUM(tax_bdc) as total'); 
-            $others_bdc = Reimbursement::selectRaw('SUM(others_bdc) as total'); 
-            $total_cash = Reimbursement::selectRaw('SUM(total_cash) as total'); 
-            $allowance_cash = Reimbursement::selectRaw('SUM(allowance_cash) as total'); 
-            $simcard_cash = Reimbursement::selectRaw('SUM(simcard_cash) as total'); 
-            $flight_cash = Reimbursement::selectRaw('SUM(flight_cash) as total'); 
-            $rentalcar_cash = Reimbursement::selectRaw('SUM(rentalcar_cash) as total'); 
-            $hotel_cash = Reimbursement::selectRaw('SUM(hotel_cash) as total'); 
-            $toll_cash = Reimbursement::selectRaw('SUM(toll_cash) as total'); 
-            $gasoline_cash = Reimbursement::selectRaw('SUM(gasoline_cash) as total'); 
-            $taxi_cash = Reimbursement::selectRaw('SUM(taxi_cash) as total'); 
-            $train_cash = Reimbursement::selectRaw('SUM(train_cash) as total'); 
-            $tax_cash = Reimbursement::selectRaw('SUM(tax_cash) as total'); 
-            $others_cash = Reimbursement::selectRaw('SUM(others_cash) as total'); 
-           
+            $head_dept = User::where('id', $request->driver)->value('nama_approval');
 
-            
             if(isset($request->start)) {
                 $data = $data->whereDate('reimbursement.created_at','>=',$request->start);
-                $bdc = $bdc->whereDate('reimbursement.created_at','>=',$request->start);
-                $allowance_bdc = $allowance_bdc->whereDate('reimbursement.created_at','>=',$request->start);
-                $simcard_bdc = $simcard_bdc->whereDate('reimbursement.created_at','>=',$request->start);
-                $flight_bdc = $flight_bdc->whereDate('reimbursement.created_at','>=',$request->start);
-                $rentalcar_bdc = $rentalcar_bdc->whereDate('reimbursement.created_at','>=',$request->start);
-                $hotel_bdc = $hotel_bdc->whereDate('reimbursement.created_at','>=',$request->start);
-                $toll_bdc = $toll_bdc->whereDate('reimbursement.created_at','>=',$request->start);
-                $gasoline_bdc = $gasoline_bdc->whereDate('reimbursement.created_at','>=',$request->start);
-                $taxi_bdc = $taxi_bdc->whereDate('reimbursement.created_at','>=',$request->start);
-                $train_bdc = $train_bdc->whereDate('reimbursement.created_at','>=',$request->start);
-                $tax_bdc = $tax_bdc->whereDate('reimbursement.created_at','>=',$request->start);
-                $others_bdc = $others_bdc->whereDate('reimbursement.created_at','>=',$request->start);
-                $total_cash = $total_cash->whereDate('reimbursement.created_at','>=',$request->start);
-                $allowance_cash = $allowance_cash->whereDate('reimbursement.created_at','>=',$request->start);
-                $simcard_cash = $simcard_cash->whereDate('reimbursement.created_at','>=',$request->start);
-                $flight_cash = $flight_cash->whereDate('reimbursement.created_at','>=',$request->start);
-                $rentalcar_cash = $rentalcar_cash->whereDate('reimbursement.created_at','>=',$request->start);
-                $hotel_cash = $hotel_cash->whereDate('reimbursement.created_at','>=',$request->start);
-                $toll_cash = $toll_cash->whereDate('reimbursement.created_at','>=',$request->start);
-                $gasoline_cash = $gasoline_cash->whereDate('reimbursement.created_at','>=',$request->start);
-                $taxi_cash = $taxi_cash->whereDate('reimbursement.created_at','>=',$request->start);
-                $train_cash = $train_cash->whereDate('reimbursement.created_at','>=',$request->start);
-                $tax_cash = $tax_cash->whereDate('reimbursement.created_at','>=',$request->start);
-                $others_cash = $others_cash->whereDate('reimbursement.created_at','>=',$request->start);
             }
 
             if(isset($request->end)) {
                 $data = $data->whereDate('reimbursement.created_at','<=',$request->end);
-                $bdc = $bdc->whereDate('reimbursement.created_at','<=',$request->end);
-                $allowance_bdc = $allowance_bdc->whereDate('reimbursement.created_at','<=',$request->end);
-                $simcard_bdc = $simcard_bdc->whereDate('reimbursement.created_at','<=',$request->end);
-                $flight_bdc = $flight_bdc->whereDate('reimbursement.created_at','<=',$request->end);
-                $rentalcar_bdc = $rentalcar_bdc->whereDate('reimbursement.created_at','<=',$request->end);
-                $hotel_bdc = $hotel_bdc->whereDate('reimbursement.created_at','<=',$request->end);
-                $toll_bdc = $toll_bdc->whereDate('reimbursement.created_at','<=',$request->end);
-                $gasoline_bdc = $gasoline_bdc->whereDate('reimbursement.created_at','<=',$request->end);
-                $taxi_bdc = $taxi_bdc->whereDate('reimbursement.created_at','<=',$request->end);
-                $train_bdc = $train_bdc->whereDate('reimbursement.created_at','<=',$request->end);
-                $tax_bdc = $tax_bdc->whereDate('reimbursement.created_at','<=',$request->end);
-                $others_bdc = $others_bdc->whereDate('reimbursement.created_at','<=',$request->end);
-                $total_cash = $total_cash->whereDate('reimbursement.created_at','<=',$request->end);
-                $allowance_cash = $allowance_cash->whereDate('reimbursement.created_at','<=',$request->end);
-                $simcard_cash = $simcard_cash->whereDate('reimbursement.created_at','<=',$request->end);
-                $flight_cash = $flight_cash->whereDate('reimbursement.created_at','<=',$request->end);
-                $rentalcar_cash = $rentalcar_cash->whereDate('reimbursement.created_at','<=',$request->end);
-                $hotel_cash = $hotel_cash->whereDate('reimbursement.created_at','<=',$request->end);
-                $toll_cash = $toll_cash->whereDate('reimbursement.created_at','<=',$request->end);
-                $gasoline_cash = $gasoline_cash->whereDate('reimbursement.created_at','<=',$request->end);
-                $taxi_cash = $taxi_cash->whereDate('reimbursement.created_at','<=',$request->end);
-                $train_cash = $train_cash->whereDate('reimbursement.created_at','<=',$request->end);
-                $tax_cash = $tax_cash->whereDate('reimbursement.created_at','<=',$request->end);
-                $others_cash = $others_cash->whereDate('reimbursement.created_at','<=',$request->end);
             }
 
             if(isset($request->status) && $request->status != "" && $request->status != "ALL") {
                 $data = $data->where('reimbursement.status',$request->status);
-                $bdc = $bdc->where('reimbursement.status',$request->status);
-                $allowance_bdc = $allowance_bdc->where('reimbursement.status',$request->status);
-                $simcard_bdc = $simcard_bdc->where('reimbursement.status',$request->status);
-                $flight_bdc = $flight_bdc->where('reimbursement.status',$request->status);
-                $rentalcar_bdc = $rentalcar_bdc->where('reimbursement.status',$request->status);
-                $hotel_bdc = $hotel_bdc->where('reimbursement.status',$request->status);
-                $toll_bdc = $toll_bdc->where('reimbursement.status',$request->status);
-                $gasoline_bdc = $gasoline_bdc->where('reimbursement.status',$request->status);
-                $taxi_bdc = $taxi_bdc->where('reimbursement.status',$request->status);
-                $train_bdc = $train_bdc->where('reimbursement.status',$request->status);
-                $tax_bdc = $tax_bdc->where('reimbursement.status',$request->status);
-                $others_bdc = $others_bdc->where('reimbursement.status',$request->status);
-                $total_cash = $total_cash->where('reimbursement.status',$request->status);
-                $allowance_cash = $allowance_cash->where('reimbursement.status',$request->status);
-                $simcard_cash = $simcard_cash->where('reimbursement.status',$request->status);
-                $flight_cash = $flight_cash->where('reimbursement.status',$request->status);
-                $rentalcar_cash = $rentalcar_cash->where('reimbursement.status',$request->status);
-                $hotel_cash = $hotel_cash->where('reimbursement.status',$request->status);
-                $toll_cash = $toll_cash->where('reimbursement.status',$request->status);
-                $gasoline_cash = $gasoline_cash->where('reimbursement.status',$request->status);
-                $taxi_cash = $taxi_cash->where('reimbursement.status',$request->status);
-                $train_cash = $train_cash->where('reimbursement.status',$request->status);
-                $tax_cash = $tax_cash->where('reimbursement.status',$request->status);
-                $others_cash = $others_cash->where('reimbursement.status',$request->status);
             }
 
             if(isset($request->driver) && $request->driver != "" && $request->driver != "null") {
                 $data = $data->where('reimbursement.id_user','=',$request->driver);
-                $bdc = $bdc->where('reimbursement.id_user','=',$request->driver);
-                $allowance_bdc = $allowance_bdc->where('reimbursement.id_user','=',$request->driver);
-                $simcard_bdc = $simcard_bdc->where('reimbursement.id_user','=',$request->driver);
-                $flight_bdc = $flight_bdc->where('reimbursement.id_user','=',$request->driver);
-                $rentalcar_bdc = $rentalcar_bdc->where('reimbursement.id_user','=',$request->driver);
-                $hotel_bdc = $hotel_bdc->where('reimbursement.id_user','=',$request->driver);
-                $toll_bdc = $toll_bdc->where('reimbursement.id_user','=',$request->driver);
-                $gasoline_bdc = $gasoline_bdc->where('reimbursement.id_user','=',$request->driver);
-                $taxi_bdc = $taxi_bdc->where('reimbursement.id_user','=',$request->driver);
-                $train_bdc = $train_bdc->where('reimbursement.id_user','=',$request->driver);
-                $tax_bdc = $tax_bdc->where('reimbursement.id_user','=',$request->driver);
-                $others_bdc = $others_bdc->where('reimbursement.id_user','=',$request->driver);
-                $total_cash = $total_cash->where('reimbursement.id_user','=',$request->driver);
-                $allowance_cash = $allowance_cash->where('reimbursement.id_user','=',$request->driver);
-                $simcard_cash = $simcard_cash->where('reimbursement.id_user','=',$request->driver);
-                $flight_cash = $flight_cash->where('reimbursement.id_user','=',$request->driver);
-                $rentalcar_cash = $rentalcar_cash->where('reimbursement.id_user','=',$request->driver);
-                $hotel_cash = $hotel_cash->where('reimbursement.id_user','=',$request->driver);
-                $toll_cash = $toll_cash->where('reimbursement.id_user','=',$request->driver);
-                $gasoline_cash = $gasoline_cash->where('reimbursement.id_user','=',$request->driver);
-                $taxi_cash = $taxi_cash->where('reimbursement.id_user','=',$request->driver);
-                $train_cash = $train_cash->where('reimbursement.id_user','=',$request->driver);
-                $tax_cash = $tax_cash->where('reimbursement.id_user','=',$request->driver);
-                $others_cash = $others_cash->where('reimbursement.id_user','=',$request->driver);
             }
-            
-            if(auth()->user()->jabatan == 'karyawan') {
-                $data = $data->where('reimbursement.id_user', auth()->user()->id);
-                $bdc = $bdc->where('reimbursement.id_user', auth()->user()->id);
-                $allowance_bdc = $allowance_bdc->where('reimbursement.id_user', auth()->user()->id);
-                $simcard_bdc = $simcard_bdc->where('reimbursement.id_user', auth()->user()->id);
-                $flight_bdc = $flight_bdc->where('reimbursement.id_user', auth()->user()->id);
-                $rentalcar_bdc = $rentalcar_bdc->where('reimbursement.id_user', auth()->user()->id);
-                $hotel_bdc = $hotel_bdc->where('reimbursement.id_user', auth()->user()->id);
-                $toll_bdc = $toll_bdc->where('reimbursement.id_user', auth()->user()->id);
-                $gasoline_bdc = $gasoline_bdc->where('reimbursement.id_user', auth()->user()->id);
-                $taxi_bdc = $taxi_bdc->where('reimbursement.id_user', auth()->user()->id);
-                $train_bdc = $train_bdc->where('reimbursement.id_user', auth()->user()->id);
-                $tax_bdc = $tax_bdc->where('reimbursement.id_user', auth()->user()->id);
-                $others_bdc = $others_bdc->where('reimbursement.id_user', auth()->user()->id);
-                $total_cash = $total_cash->where('reimbursement.id_user', auth()->user()->id);
-                $allowance_cash = $allowance_cash->where('reimbursement.id_user', auth()->user()->id);
-                $simcard_cash = $simcard_cash->where('reimbursement.id_user', auth()->user()->id);
-                $flight_cash = $flight_cash->where('reimbursement.id_user', auth()->user()->id);
-                $rentalcar_cash = $rentalcar_cash->where('reimbursement.id_user', auth()->user()->id);
-                $hotel_cash = $hotel_cash->where('reimbursement.id_user', auth()->user()->id);
-                $toll_cash = $toll_cash->where('reimbursement.id_user', auth()->user()->id);
-                $gasoline_cash = $gasoline_cash->where('reimbursement.id_user', auth()->user()->id);
-                $taxi_cash = $taxi_cash->where('reimbursement.id_user', auth()->user()->id);
-                $train_cash = $train_cash->where('reimbursement.id_user', auth()->user()->id);
-                $tax_cash = $tax_cash->where('reimbursement.id_user', auth()->user()->id);
-                $others_cash = $others_cash->where('reimbursement.id_user', auth()->user()->id);
+
+            if(JabatanClassifier::isEmployeeLike($user->jabatan)) {
+                $data = $data->where('reimbursement.id_user', $user->id);
             }
         }
       
         $printedRows = $data->get();
         if ($printedRows->count() === 0) {
-            echo "Data not found. Please make sure the <strong>search button has been clicked first</strong>.";
+            return "Data not found. Please make sure the <strong>search button has been clicked first</strong>.";
         } else {
             foreach ($printedRows as $printedRow) {
-                $this->repairTripRatesFromStoredAllowances((int) $printedRow->id);
-                $this->recomputeAllTravelDayTotalsForReimbursement((int) $printedRow->id);
+                $this->repairTotalsForViewing($printedRow);
             }
             $printedRows = $data->get();
 
@@ -5972,36 +4699,40 @@ class TravelReimbursementController extends Controller
                 $printUser = User::find($printedRows->first()->id_user);
             }
 
+            $sum = function ($column) use ($printedRows) {
+                return $printedRows->sum(function ($row) use ($column) { return (float) $row->$column; });
+            };
+
             return view('print.travel-reimbursement', [
               'start_date' => $period['start_date'],
               'end_date' => $period['end_date'],
               'datas' => $printedRows,
               'head_dept' => $head_dept,
               'user' => $printUser,
-              'bdc' => $bdc->get()['0']->total,
-              'allowance_bdc' => $allowance_bdc->get()['0']->total,
-              'simcard_bdc' => $simcard_bdc->get()['0']->total,
-              'flight_bdc' => $flight_bdc->get()['0']->total,
-              'rentalcar_bdc' => $rentalcar_bdc->get()['0']->total,
-              'hotel_bdc' => $hotel_bdc->get()['0']->total,
-              'toll_bdc' => $toll_bdc->get()['0']->total,
-              'gasoline_bdc' => $gasoline_bdc->get()['0']->total,
-              'taxi_bdc' => $taxi_bdc->get()['0']->total,
-              'train_bdc' => $train_bdc->get()['0']->total,
-              'tax_bdc' => $tax_bdc->get()['0']->total,
-              'others_bdc' => $others_bdc->get()['0']->total,
-              'total_cash' => $total_cash->get()['0']->total,
-              'allowance_cash' => $allowance_cash->get()['0']->total,
-              'simcard_cash' => $simcard_cash->get()['0']->total,
-              'flight_cash' => $flight_cash->get()['0']->total,
-              'rentalcar_cash' => $rentalcar_cash->get()['0']->total,
-              'hotel_cash' => $hotel_cash->get()['0']->total,
-              'toll_cash' => $toll_cash->get()['0']->total,
-              'gasoline_cash' => $gasoline_cash->get()['0']->total,
-              'taxi_cash' => $taxi_cash->get()['0']->total,
-              'train_cash' => $train_cash->get()['0']->total,
-              'tax_cash' => $tax_cash->get()['0']->total,
-              'others_cash' => $others_cash->get()['0']->total
+              'bdc' => $sum('total_bdc'),
+              'allowance_bdc' => $sum('allowance_bdc'),
+              'simcard_bdc' => $sum('simcard_bdc'),
+              'flight_bdc' => $sum('flight_bdc'),
+              'rentalcar_bdc' => $sum('rentalcar_bdc'),
+              'hotel_bdc' => $sum('hotel_bdc'),
+              'toll_bdc' => $sum('toll_bdc'),
+              'gasoline_bdc' => $sum('gasoline_bdc'),
+              'taxi_bdc' => $sum('taxi_bdc'),
+              'train_bdc' => $sum('train_bdc'),
+              'tax_bdc' => $sum('tax_bdc'),
+              'others_bdc' => $sum('others_bdc'),
+              'total_cash' => $sum('total_cash'),
+              'allowance_cash' => $sum('allowance_cash'),
+              'simcard_cash' => $sum('simcard_cash'),
+              'flight_cash' => $sum('flight_cash'),
+              'rentalcar_cash' => $sum('rentalcar_cash'),
+              'hotel_cash' => $sum('hotel_cash'),
+              'toll_cash' => $sum('toll_cash'),
+              'gasoline_cash' => $sum('gasoline_cash'),
+              'taxi_cash' => $sum('taxi_cash'),
+              'train_cash' => $sum('train_cash'),
+              'tax_cash' => $sum('tax_cash'),
+              'others_cash' => $sum('others_cash')
 
           ]);
           
@@ -6098,10 +4829,11 @@ class TravelReimbursementController extends Controller
         $jab = $user->jabatan;
         $isSuperadmin = in_array($jab, ['superadmin', 'admin'], true);
 
-        $rows = Reimbursement::whereIn('id', $idsArray)->get();
+        $rows = Reimbursement::whereIn('id', $idsArray)->where('reimbursement_type', 2)->get();
         if ($rows->isEmpty()) {
             return response()->json(['message' => 'Tidak ada data'], 422);
         }
+        $idsArray = $rows->pluck('id')->all();
         if ($rows->pluck('status')->unique()->count() !== 1) {
             return response()->json(['message' => 'Pilih klaim dengan status yang sama.'], 422);
         }
@@ -6590,6 +5322,7 @@ class TravelReimbursementController extends Controller
         $currency = strtoupper(trim((string) $request->currency));
         $rate = $this->normalizeExchangeRateValue($request->rate);
         $reim_id = $request->reim_id;
+        abort_unless($this->travelEditAuthorized(Reimbursement::find($reim_id)), 403, self::EDIT_FORBIDDEN);
 
         if ($currency === '') {
             return response()->json(['message' => 'Currency tidak boleh kosong.', 'id_rate' => 0], 422);
@@ -6667,6 +5400,7 @@ class TravelReimbursementController extends Controller
         $currency = $request->currency;
         $rate = $this->normalizeExchangeRateValue($request->rate);
         $reim_id = $request->reim_id;
+        abort_unless($this->travelEditAuthorized(Reimbursement::find($reim_id)), 403, self::EDIT_FORBIDDEN);
 
         if ($id_rate > 0) {
             $deletedById = TravelTripRate::where('id', $id_rate)

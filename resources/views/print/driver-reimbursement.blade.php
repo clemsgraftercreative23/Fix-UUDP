@@ -48,13 +48,9 @@
     $firstReimbursement = $firstReimbursementNo
         ? \App\Reimbursement::where('no_reimbursement', $firstReimbursementNo)->first()
         : null;
-    $statusFromQuery = $_GET['status'] ?? null;
-    $recordStatus = (int) ($firstReimbursement->status ?? 0);
-    $effectivePrintStatus = $recordStatus;
-    if ($statusFromQuery !== null && $statusFromQuery !== '' && $statusFromQuery !== 'null') {
-        $effectivePrintStatus = (int) $statusFromQuery;
-    }
-    $isSettledPrint = ($effectivePrintStatus === 5) || ((int) ($firstReimbursement->status ?? 0) === 5);
+    // Stempel mengikuti status klaim di database, bukan ?status= di URL.
+    $effectivePrintStatus = (int) ($firstReimbursement->status ?? 0);
+    $isSettledPrint = $effectivePrintStatus === 5;
     $showHeadDeptStamp = in_array($effectivePrintStatus, [1, 2, 3, 5, 11], true)
         || (!empty(optional($firstReimbursement)->mengetahui_op) && optional($firstReimbursement)->mengetahui_op !== '-');
     $showHrGaStamp = in_array($effectivePrintStatus, [2, 3, 5, 11], true)
