@@ -216,7 +216,7 @@
                  var html = '';
                  if(data.errors)
                  {
-                 alert('Data gagal disimpan!');
+                 alert('Data gagal disimpan! ' + data.errors.join(' '));
                  }
                  if(data.success)
                  {

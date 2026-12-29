@@ -812,11 +812,15 @@ $(document).ready(function(){
 
           $.ajax({
             url: '{{url("/")}}/reimbursement-entertaiment/approve_multiple/'+id+'',
-            methods: 'GET',
+            type: 'POST',
+            data: { _token: '{{ csrf_token() }}' },
             success: function(e) {
               alert('Status updated & WA notification sent');
               location.reload();
               
+            },
+            error: function(xhr) {
+              alert((xhr.responseJSON && xhr.responseJSON.message) || 'Approval gagal diproses. Muat ulang halaman lalu coba lagi.');
             },
             complete: function() {
                 $('#loadingIndicator').hide();

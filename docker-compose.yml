@@ -1,0 +1,39 @@
+# Environment dev lokal. Jalankan: docker compose up -d  ->  http://localhost:8000
+name: uudp
+
+services:
+  app:
+    build:
+      context: docker/php
+      args:
+        HOST_UID: ${HOST_UID:-501}
+    ports:
+      - "127.0.0.1:8000:80"
+    volumes:
+      - .:/var/www/html/uudp
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: mysql:8.0
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --sql-mode=NO_ENGINE_SUBSTITUTION
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE}
+      MYSQL_USER: ${DB_USERNAME}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+      # Sengaja UTC: sama dengan MySQL produksi, supaya kolom TIMESTAMP dari dump tidak bergeser 7 jam.
+      TZ: UTC
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  db-data:

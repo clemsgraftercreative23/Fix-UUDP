@@ -365,7 +365,7 @@
       </div>
   </div>
   <div class="modal fade bd-example-modal-lg" id="formModal" style="overflow-y: auto">
-    <form method="post" id="sample_form" action="{{url('/')."/reimbursement-entertaiment"}}" enctype="multipart/form-data">
+    <form method="post" id="sample_form" action="{{url('/')."/reimbursement-entertaiment"}}" enctype="multipart/form-data" data-max-files="{{ (int) ini_get('max_file_uploads') }}">
     @csrf
       <!--<div class="modal-dialog modal-xxl" style="max-width: 80% !important">-->
       <div class="modal-dialog modal-xxl" style="max-width: min(100%, 1400px);margin: 19px auto;display: flex;">
@@ -1274,7 +1274,7 @@ $(document).ready(function(){
                     $('select[name="user_id"]').empty();
                     $('select[name="user_id"]').append('<option value="">-Select Employee-</option>')
                     $.each(data, function(key, value){
-                    $('select[name="user_id"]').append('<option value="'+ value.id +'">' + value.name + '</option>');
+                    $('select[name="user_id"]').append($('<option>').val(value.id).text(value.name));
                     });
 
 
@@ -1288,6 +1288,14 @@ $(document).ready(function(){
     
     var maxGroup = 10;
        var i = 1;
+
+       $("body").on("click",".remove-item",function(){
+            window.DriverUpload.removeRow($(this).closest(".fieldGroup"));
+            // Row list changed: chip numbers and the Preview counts must be
+            // rebuilt against the rows that remain, and the total recalculated.
+            etRefreshTopEvidenceChips();
+            $(".change-amount").first().trigger("change");
+       });
        
        $(".addMore").click(function(){
             i++;
@@ -1309,69 +1317,6 @@ $(document).ready(function(){
               if (typeof etRefreshTopEvidenceChips === 'function') {
                   etRefreshTopEvidenceChips();
               }
-              
-              $("body").on("click",".remove-item",function(){ 
-                 $(this).parents(".fieldGroup").remove();
-                 // Row list changed: chip dropdowns and the Preview numbers
-                 // must be rebuilt against the rows that remain.
-                 if (typeof etRefreshTopEvidenceChips === 'function') {
-                     etRefreshTopEvidenceChips();
-                 }
-                 
-                    if ($(".amount1").val()) {
-                        var amount1 = $(".amount1").val().split(".").join("");
-                    } else {
-                        var amount1 = 0;
-                    }
-                    if ($(".amount2").val()) {
-                        var amount2 = $(".amount2").val().split(".").join("");
-                    } else {
-                        var amount2 = 0;
-                    }
-                    if ($(".amount3").val()) {
-                        var amount3 = $(".amount3").val().split(".").join("");
-                    } else {
-                        var amount3 = 0;
-                    }
-                    if ($(".amount4").val()) {
-                        var amount4 = $(".amount4").val().split(".").join("");
-                    } else {
-                        var amount4 = 0;
-                    }
-                    if ($(".amount5").val()) {
-                        var amount5 = $(".amount5").val().split(".").join("");
-                    } else {
-                        var amount5 = 0;
-                    }
-                    if ($(".amount6").val()) {
-                        var amount6 = $(".amount6").val().split(".").join("");
-                    } else {
-                        var amount6 = 0;
-                    }
-                    if ($(".amount7").val()) {
-                        var amount7 = $(".amount7").val().split(".").join("");
-                    } else {
-                        var amount7 = 0;
-                    }
-                    if ($(".amount8").val()) {
-                        var amount8 = $(".amount8").val().split(".").join("");
-                    } else {
-                        var amount8 = 0;
-                    }
-                    if ($(".amount9").val()) {
-                        var amount9 = $(".amount9").val().split(".").join("");
-                    } else {
-                        var amount9 = 0;
-                    }
-                    if ($(".amount10").val()) {
-                        var amount10 = $(".amount10").val().split(".").join("");
-                    } else {
-                        var amount10 = 0;
-                    }
-                    
-                    var total  = +amount1 + +amount2 + +amount3 + +amount4 + +amount5 + +amount6 + +amount7 + +amount8 + +amount9 + +amount10;
-                    $("#sum").val(numberWithCommas(total));
-              });
               
               $('.currency').mask("#.##0", {
                   reverse: true

@@ -189,9 +189,6 @@
                            </ul>
                        </li>
                         <li>
-                        <li>
-                          <a href="{{url('accurate/authorize')}}" target="_blank" title="API token configuration in .env"><i class="material-icons">share</i>Accurate API</a>
-                        </li>
                             <br><br><br><br>
                             <a href="{{ route('logout') }}" class="btn btn-primary btn-lg btn-block" onclick="event.preventDefault(); document.getElementById('frm-logout').submit();">
                                           <i class="fa fa-power-off"></i> 
@@ -515,9 +512,6 @@
                     <!--<li>-->
                     <!--    <a href="{{url('pencairan-reimbursement')}}"><i class="material-icons">download</i>Settlement Reimb</a>-->
                     <!--</li>-->
-                    <li>
-                        <a href="{{url('accurate/authorize')}}" target="_blank" title="API token configuration in .env"><i class="material-icons">share</i>Accurate API</a>
-                    </li>  
                     @if($segment1 == 'activity-log')
                     <li class="active-page">
                       @else

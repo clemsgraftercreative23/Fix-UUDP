@@ -11,9 +11,12 @@ use App\Finish_pertanggungjawaban;
 use App\Listpengajuan;
 use App\User;
 use App\Master_project;
-use App\Api;
+use App\Support\JabatanClassifier;
 use Auth;
 use Validator;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 // use \Yajra\Datatables\Datatables;
 
 class PertanggungjawabanController extends Controller
@@ -40,6 +43,9 @@ class PertanggungjawabanController extends Controller
             $data = Pengajuan::join('master_project','pengajuan.id_project','master_project.id')
             ->select('pengajuan.*','master_project.nama','master_project.no_project','master_project.keterangan')
             ->where('pengajuan.sisa_pengajuan', 0);
+
+            if(JabatanClassifier::isEmployeeLike(auth()->user()->jabatan))
+                $data = $data->where('pengajuan.id_user', auth()->id());
 
             if(auth()->user()->jabatan == "Direktur Operasional")
                 $data = $data->where('pj_status',0);
@@ -94,7 +100,9 @@ class PertanggungjawabanController extends Controller
 
     public function insertPertanggungjawaban($id) {
       	$pengajuan = DB::select( "SELECT * FROM pengajuan WHERE no_pengajuan=?", [$id]);
+        abort_if(empty($pengajuan), 404);
         $id_pengajuan = $pengajuan['0']->id;
+        $this->accessiblePengajuanOrAbort($id_pengajuan);
         $id_user = $pengajuan['0']->id_user;
         $id_project = $pengajuan['0']->id_project;
         $user = User::findOrFail($id_user);
@@ -131,16 +139,17 @@ class PertanggungjawabanController extends Controller
 
     public function getPertanggungjawaban(Request $request){
         $id_listpengajuan = $request->id;
+        $this->accessiblePengajuanOrAbort($this->listPengajuanOrAbort($id_listpengajuan)->id_pengajuan);
         $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id=?", [$id_listpengajuan]);
         $id_subinduk = $pengajuan['0']->id_daftar;
         $daftar_rencana = DB::select( "SELECT * FROM master_daftar_rencana WHERE id_daftar='$id_subinduk'");
-        $noWithIndent = $daftar_rencana['0']->noWithIndent;
+        $noWithIndent = $daftar_rencana['0']->noWithIndent ?? null;
         $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id=?", [$id_listpengajuan]);
         $id_pengajuan = $pengajuan['0']->id_pengajuan;
         $id_kelompok = $pengajuan['0']->id_kelompok;
         $kasbank = DB::select( "SELECT * FROM kasbank");
         $induk = DB::select( "SELECT * FROM master_kelompok_kegiatan WHERE id_kelompok='$id_kelompok'");
-        $nama_induk = $induk['0']->nama;
+        $nama_induk = $induk['0']->nama ?? '-';
         $nominal = $pengajuan['0']->nominal_pengajuan;
         $departemen = DB::select( "SELECT * FROM departemen ORDER BY id DESC");
         return view('pertanggungjawaban/detailPertanggungjawaban',
@@ -159,12 +168,14 @@ class PertanggungjawabanController extends Controller
 
     public function changePertanggungjawaban(Request $request){
         $id_listpengajuan = $request->id;
+        $this->accessiblePengajuanOrAbort($this->listPengajuanOrAbort($id_listpengajuan)->id_pengajuan);
         $pengajuan = DB::select( "SELECT * FROM list_pengajuan WHERE id=?", [$id_listpengajuan]);
         $id_pengajuan = $pengajuan['0']->id_pengajuan;
         $id_subinduk = $pengajuan['0']->id_daftar;
         $daftar_rencana = DB::select( "SELECT * FROM master_daftar_rencana WHERE id_daftar='$id_subinduk'");
-        $noWithIndent = $daftar_rencana['0']->noWithIndent;
+        $noWithIndent = $daftar_rencana['0']->noWithIndent ?? null;
         $cek_pertanggungjawaban = DB::select( "SELECT * FROM pertanggungjawaban WHERE id_listpengajuan=?", [$id_listpengajuan]);
+        abort_if(empty($cek_pertanggungjawaban), 404);
         $id_pertanggungjawaban = $cek_pertanggungjawaban['0']->id;
         $detail_pertanggungjawaban = DB::select( "SELECT * FROM detail_pertanggungjawaban WHERE id_pertanggungjawaban='$id_pertanggungjawaban'");
         $pertanggungjawaban = DB::select( "SELECT * FROM pertanggungjawaban WHERE id='$id_pertanggungjawaban'");
@@ -173,7 +184,7 @@ class PertanggungjawabanController extends Controller
         $detail = \App\Detail_pertanggungjawaban::where('id_pertanggungjawaban', $id_pertanggungjawaban)->get();
         $departemen = DB::select( "SELECT * FROM departemen ORDER BY id DESC");
         $induk = DB::select( "SELECT * FROM master_kelompok_kegiatan WHERE id_kelompok='$id_kelompok'");
-        $nama_induk = $induk['0']->nama;
+        $nama_induk = $induk['0']->nama ?? '-';
         $nominal = $pengajuan['0']->nominal_pengajuan;
         return view('pertanggungjawaban/changePertanggungjawaban',[
             'departemen'=>$departemen,
@@ -192,6 +203,8 @@ class PertanggungjawabanController extends Controller
 
         if($request->ajax())
         {
+            $laporan = Pertanggungjawaban::findOrFail($id);
+            $this->accessiblePengajuanOrAbort($laporan->id_pengajuan);
             $data = DB::table('detail_pertanggungjawaban')->select('detail_pertanggungjawaban.*','departemen.nama_departemen')->join('departemen','detail_pertanggungjawaban.id_departemen','departemen.id_dep')->where('id_pertanggungjawaban',$id)->orderBy('detail_pertanggungjawaban.id','asc')->get();
             echo json_encode($data);
         }
@@ -200,6 +213,7 @@ class PertanggungjawabanController extends Controller
 
     public function addPertanggungjawaban(Request $request){
           $id = $request->id;
+          $this->accessiblePengajuanOrAbort($id);
           $pengajuan = DB::select( "SELECT *FROM pengajuan WHERE id=?", [$id]);
           $id_user = $pengajuan['0']->id_user;
           $user = User::findOrFail($id_user);
@@ -211,246 +225,225 @@ class PertanggungjawabanController extends Controller
           return view('pertanggungjawaban/addPertanggungjawabancopy',['id'=>$id,'list_pengajuan'=>$list_pengajuan,'kasbank'=>$kasbank,'pengajuan'=>$pengajuan,'departemen'=>$departemen,'user'=>$user,'project'=>$project]);
     }
 
-    public function project($id)
+    private function fail($message)
     {
-      $states = DB::table("master_project")
-      ->where("id",$id)
-      ->pluck("nama","keterangan");
-      return json_encode($states);
+        throw new HttpResponseException(response()->json(['errors' => [$message]], 422));
     }
 
+    /** Karyawan hanya boleh membuka/mengisi pertanggungjawaban dari pengajuannya sendiri. */
+    private function accessiblePengajuanOrAbort($id)
+    {
+        $pengajuan = Pengajuan::find($id);
+        abort_unless($pengajuan, 404, 'Pengajuan tidak ditemukan.');
+        abort_if(
+            JabatanClassifier::isEmployeeLike(Auth::user()->jabatan) && (int) $pengajuan->id_user !== (int) Auth::id(),
+            403
+        );
+
+        return $pengajuan;
+    }
+
+    private function listPengajuanOrAbort($id)
+    {
+        $list = Listpengajuan::find($id);
+        abort_unless($list, 404, 'Rincian pengajuan tidak ditemukan.');
+
+        return $list;
+    }
+
+    private function ensureEditable($id_pengajuan)
+    {
+        if (Finish_pertanggungjawaban::where('id_pengajuan', $id_pengajuan)->exists()) {
+            $this->fail('Pertanggungjawaban sudah diselesaikan sehingga tidak bisa diubah lagi.');
+        }
+    }
+
+    /**
+     * users.departmentId berisi PK lokal (departemen.id), sedangkan detail_pertanggungjawaban
+     * dibaca dengan join ke departemen.id_dep. Terjemahkan supaya barisnya tidak hilang saat ditampilkan.
+     */
+    private function accurateDepartmentId($id_user)
+    {
+        return DB::table('users')->join('departemen', 'users.departmentId', '=', 'departemen.id')
+            ->where('users.id', $id_user)->value('departemen.id_dep');
+    }
+
+    /** Simpan bukti beserta nominalnya; ekstensi file diambil dari isi file, bukan nama kiriman browser. */
+    private function saveEvidence(Request $request, $pertanggungjawaban, $list, $id_user)
+    {
+        $id_departemen = $this->accurateDepartmentId($id_user);
+        $noWithIndent = DB::table('master_daftar_rencana')->where('id_daftar', $list->id_daftar)->value('noWithIndent');
+
+        foreach ($request->file('images', []) as $index => $file) {
+            $nominal = (int) preg_replace('/\D/', '', explode(',', (string) ($request->nominal_realisasi[$index] ?? ''))[0]);
+            if ($nominal <= 0) {
+                $this->fail('Nominal realisasi wajib diisi untuk setiap file bukti.');
+            }
+
+            $name = uniqid('pj_', true) . '.' . $file->guessExtension();
+            $file->move(public_path('images/pertanggungjawaban'), $name);
+
+            DB::table('detail_pertanggungjawaban')->insert([
+                'id_pertanggungjawaban' => $pertanggungjawaban->id,
+                'nominal_realisasi' => $nominal,
+                'id_departemen' => $id_departemen,
+                'id_listpengajuan' => $list->id,
+                'id_pengajuan' => $list->id_pengajuan,
+                'noWithIndent' => $noWithIndent,
+                'images' => $name,
+                'amountType' => 'DEBIT',
+                'status_tambahan' => 0,
+                'subsidiaryType' => 'EMPLOYEE',
+                'created_by' => Auth::user()->username,
+                'updated_by' => '-',
+            ]);
+        }
+    }
 
     public function store(request $request){
-
-        $rules = array(
-            'id_pengajuan'    =>  'required',
+        $error = Validator::make($request->all(), [
             'id_listpengajuan'    =>  'required',
             'deskripsi'    =>  'required',
-        );
-        $error = Validator::make($request->all(), $rules);
+            'images' => 'required|array',
+            'images.*' => 'nullable|file|mimes:jpg,jpeg,png,pdf,mp4',
+        ]);
 
         if($error->fails())
         {
             return response()->json(['errors' => $error->errors()->all()]);
         }
 
-        $form_data = array(
-            'id_pengajuan' => $request->id_pengajuan,
-            'id_listpengajuan' => $request->id_listpengajuan,
-            'deskripsi'        =>  $request->deskripsi,
-            'created_by' => Auth::user()->username
-        );
+        $list = $this->listPengajuanOrAbort($request->id_listpengajuan);
+        $pengajuan = $this->accessiblePengajuanOrAbort($list->id_pengajuan);
 
-        Pertanggungjawaban::create($form_data);
-
-        $this->validate($request, [
-                'images' => 'required',
-                'images.*' => 'mimes:jpg,jpeg,png,pdf,mp4'
-        ]);
-
-        $id_max = Pertanggungjawaban::max('id');
-        $user = Auth::user()->username;
-        $images=array();
-        $desc=array();
-        $nominal_realisasi=str_replace(".", "", $request->nominal_realisasi);
-        $id_departemen = $request->id_departemen;
-        $id_listpeng = $request->id_listpeng;
-        $id_peng = $request->id_peng;
-        $noWithIndent = $request->noWithIndent;
-        $input=$request->all();
-        if($files=$request->file('images')){
-            foreach( $files as $index => $file ) {
-                $name=rand() . '.' . $file->getClientOriginalExtension();
-                $file->move('images/pertanggungjawaban',$name);
-                $images[]=$name;
-                DB::table('detail_pertanggungjawaban')->insert([
-                'id_pertanggungjawaban' => $id_max,
-                'nominal_realisasi' =>$nominal_realisasi[$index],
-                'id_departemen' =>Auth::user()->departmentId,
-                'id_listpengajuan' =>$id_listpeng[$index],
-                'id_pengajuan' =>$id_peng[$index],
-                'noWithIndent' =>$noWithIndent[$index],
-                'images' => $name,
-                'amountType'        =>  "DEBIT",
-                'status_tambahan'        =>  0,
-                'subsidiaryType' => 'EMPLOYEE',
-                'created_by'=>$user,
-                'updated_by'=>'-'
-                ]);
+        DB::transaction(function () use ($request, $list, $pengajuan) {
+            Listpengajuan::whereKey($list->id)->lockForUpdate()->first();
+            $this->ensureEditable($pengajuan->id);
+            if (Pertanggungjawaban::where('id_listpengajuan', $list->id)->exists()) {
+                $this->fail('Kegiatan ini sudah dilaporkan. Gunakan tombol ubah untuk menambah bukti.');
             }
-        }
 
-        $form_status = array(
-            'status_pertanggungjawaban'        =>  1
-        );
-        Listpengajuan::whereId($request->id_listpengajuan)->update($form_status);
+            $pertanggungjawaban = Pertanggungjawaban::create([
+                'id_pengajuan' => $pengajuan->id,
+                'id_listpengajuan' => $list->id,
+                'deskripsi' => $request->deskripsi,
+                'created_by' => Auth::user()->username
+            ]);
+            $this->saveEvidence($request, $pertanggungjawaban, $list, $pengajuan->id_user);
+            $list->update(['status_pertanggungjawaban' => 1]);
+        });
 
         return response()->json(['success' => 'Data Added successfully.']);
     }
 
     public function change(request $request){
-
-        $rules = array(
+        $error = Validator::make($request->all(), [
+            'id_pertanggungjawaban'    =>  'required',
             'deskripsi'    =>  'required',
-        );
-        $error = Validator::make($request->all(), $rules);
+            'images' => 'array',
+            'images.*' => 'nullable|file|mimes:jpg,jpeg,png,pdf,mp4',
+        ]);
 
         if($error->fails())
         {
             return response()->json(['errors' => $error->errors()->all()]);
         }
 
-        $form_data = array(
-            'deskripsi'        =>  $request->deskripsi,
-            'updated_by' => Auth::user()->username
-        );
+        $pertanggungjawaban = Pertanggungjawaban::find($request->id_pertanggungjawaban);
+        abort_unless($pertanggungjawaban, 404, 'Pertanggungjawaban tidak ditemukan.');
+        $list = $this->listPengajuanOrAbort($pertanggungjawaban->id_listpengajuan);
+        $pengajuan = $this->accessiblePengajuanOrAbort($list->id_pengajuan);
 
-        Pertanggungjawaban::whereId($request->id_pertanggungjawaban)->update($form_data);
-
-        // $this->validate($request, [
-        //         'images' => 'required',
-        //         'images.*' => 'mimes:jpg,jpeg,png,pdf,mp4'
-        // ]);
-
-        $id_max = Pertanggungjawaban::max('id');
-        $user = Auth::user()->username;
-        $images=array();
-        $desc=array();
-        $nominal_realisasi=str_replace(".", "", $request->nominal_realisasi);
-        $id_departemen = $request->id_departemen;
-        $id_listpeng = $request->id_listpeng;
-        $id_peng = $request->id_peng;
-        $noWithIndent = $request->noWithIndent;
-        $input=$request->all();
-        if($files=$request->file('images')){
-            foreach( $files as $index => $file ) {
-                $name=rand() . '.' . $file->getClientOriginalExtension();
-                $file->move('images/pertanggungjawaban',$name);
-                $images[]=$name;
-                DB::table('detail_pertanggungjawaban')->insert([
-                'id_pertanggungjawaban' => $id_max,
-                'nominal_realisasi' =>$nominal_realisasi[$index],
-                'id_departemen' =>$id_departemen[$index],
-                'id_listpengajuan' =>$id_listpeng[$index],
-                'id_pengajuan' =>$id_peng[$index],
-                'noWithIndent' =>$noWithIndent[$index],
-                'images' => $name,
-                'amountType'        =>  "DEBIT",
-                'status_tambahan'        =>  0,
-                'subsidiaryType' => 'EMPLOYEE',
-                'created_by'=>$user,
-                'updated_by'=>$user,
-                ]);
-            }
-        }
-
-        $form_status = array(
-            'status_pertanggungjawaban'        =>  1,
-            'updated_by' => $user
-        );
-        Listpengajuan::whereId($request->id_listpengajuan)->update($form_status);
+        DB::transaction(function () use ($request, $pertanggungjawaban, $list, $pengajuan) {
+            $this->ensureEditable($pengajuan->id);
+            $pertanggungjawaban->update([
+                'deskripsi' => $request->deskripsi,
+                'updated_by' => Auth::user()->username
+            ]);
+            // Bukti baru masuk ke laporan yang sedang diubah (dulu: ke laporan terbaru milik siapa pun).
+            $this->saveEvidence($request, $pertanggungjawaban, $list, $pengajuan->id_user);
+            $list->update(['status_pertanggungjawaban' => 1, 'updated_by' => Auth::user()->username]);
+        });
 
         return response()->json(['success' => 'Data Added successfully.']);
     }
 
-    function summaryReport(Request $request) {
-        
-    }
-
     public function finish(Request $request)
     {
-        \DB::beginTransaction();
-        try {
-            $nominal_sisa = str_replace(".", "", $request->nominal_sisa);
-            $data = [
-               [
-                 'id_pertanggungjawaban' => 0,
-                 'images' => "no images",
-                 'nominal_realisasi'        =>  $request->nominal_total,
-                 'id_departemen'        =>  103,
-                 'id_listpengajuan'        =>  0,
-                 'id_pengajuan'        =>  $request->id_pengajuan,
-                 'status_tambahan'        =>  1,
-                 'amountType'        =>  "CREDIT",
-                 'subsidiaryType' => 'EMPLOYEE',
-                 'noWithIndent' => 12005,
-                 'created_by' => AUth::user()->username
-               ],
-               [
-                 'id_pertanggungjawaban' => 0,
-                 'images' => "no images",
-                 'nominal_realisasi'        =>  $nominal_sisa,
-                 'id_departemen'        =>  103,
-                 'id_listpengajuan'        =>  0,
-                 'id_pengajuan'        =>  $request->id_pengajuan,
-                 'status_tambahan'        =>  1,
-                 'amountType'        =>  "DEBIT",
-                 'subsidiaryType' => 'EMPLOYEE',
-                 'noWithIndent' => $request->sumber,
-                 'created_by' => AUth::user()->username
-               ],
-               
-           ];
+        $pengajuan = $this->accessiblePengajuanOrAbort($request->id_pengajuan);
 
-   
-           Detail_pertanggungjawaban::insert($data);
-   
-           $rules = array(
-               'id_pengajuan'    =>  'required',
-               'jenis_pengembalian'    =>  'required',
-               'metode'    =>  'required',
-               'sumber'    =>  'required',
-               'nominal_sisa'    =>  'required',
-               'tanggal'    =>  'required',
-               'judul'    =>  'required',
-           );
-           $error = Validator::make($request->all(), $rules);
-           Pengajuan::where('id',$request->id_pengajuan)->update(['pj_status' => 0]);
-   
-           $form_data = array(
-               'id_pengajuan' => $request->id_pengajuan,
-               'jenis_pengembalian'        =>  $request->jenis_pengembalian,
-               'metode'        =>  $request->metode,
-               'sumber'        =>  $request->sumber,
-               'created_by' => AUth::user()->username,
-               'nominal_sisa'        =>  $nominal_sisa,
-               'tanggal'        =>  date('Y-m-d', strtotime($request->tanggal_pertanggungjawaban)),
-               'judul'        =>  $request->judul
-           );
+        // Dihitung dari data tersimpan, bukan dari field hidden di form.
+        $dilaporkan = (float) DB::table('detail_pertanggungjawaban')->where('id_pengajuan', $pengajuan->id)->where('status_tambahan', 0)->sum('nominal_realisasi');
+        $sisa = (float) $pengajuan->nominal_pengajuan - $dilaporkan;
 
-   
-           Finish_pertanggungjawaban::create($form_data);
-
-           \DB::commit();
-
-           return response()->json(['success' => 'Data Added successfully.']);
-        } catch(\Exception $e) {
-            \DB::rollback();
-            return response()->json(['success' => 'Failed to Save, Error:'.$e->getMessage()]);
-            
-        } catch(\Throwable $e) {
-            \DB::rollback();
-            return response()->json(['success' => 'Failed to Save, Error:'.$e->getMessage()]);
-
-
+        $wajib = $sisa == 0.0 ? 'nullable' : 'required';
+        $error = Validator::make($request->all(), [
+            'metode'    =>  $wajib,
+            'sumber'    =>  $wajib,
+            'tanggal_pertanggungjawaban'    =>  'required|date_format:d-m-Y',
+            'judul'    =>  'required',
+        ]);
+        if($error->fails())
+        {
+            return response()->json(['errors' => $error->errors()->all()]);
         }
 
+        try {
+            DB::transaction(function () use ($request, $pengajuan, $sisa) {
+                Pengajuan::whereKey($pengajuan->id)->lockForUpdate()->first();
+                $this->ensureEditable($pengajuan->id);
+                if (Listpengajuan::where('id_pengajuan', $pengajuan->id)->where('status_pertanggungjawaban', '!=', '1')->exists()) {
+                    $this->fail('Lengkapi laporan semua kegiatan terlebih dahulu.');
+                }
 
-        
+                $baris = [
+                    'id_pertanggungjawaban' => 0,
+                    'images' => "no images",
+                    'id_departemen' => $this->accurateDepartmentId($pengajuan->id_user),
+                    'id_listpengajuan' => 0,
+                    'id_pengajuan' => $pengajuan->id,
+                    'status_tambahan' => 1,
+                    'subsidiaryType' => 'EMPLOYEE',
+                    'created_by' => Auth::user()->username
+                ];
+                Detail_pertanggungjawaban::insert([
+                    $baris + ['nominal_realisasi' => $pengajuan->nominal_pengajuan, 'amountType' => 'CREDIT', 'noWithIndent' => 12005],
+                    $baris + ['nominal_realisasi' => $sisa, 'amountType' => 'DEBIT', 'noWithIndent' => $request->sumber],
+                ]);
 
+                $pengajuan->update(['pj_status' => 0]);
+
+                Finish_pertanggungjawaban::create([
+                    'id_pengajuan' => $pengajuan->id,
+                    'jenis_pengembalian' => $sisa < 0 ? 'kurang' : 'sisa',
+                    'metode' => (string) $request->metode,
+                    'sumber' => (string) $request->sumber,
+                    'created_by' => Auth::user()->username,
+                    'nominal_sisa' => $sisa,
+                    'tanggal' => Carbon::createFromFormat('d-m-Y', $request->tanggal_pertanggungjawaban)->format('Y-m-d'),
+                    'judul' => $request->judul
+                ]);
+            });
+        } catch (HttpResponseException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            Log::error('Pertanggungjawaban gagal disimpan', ['id_pengajuan' => $pengajuan->id, 'error' => $e->getMessage()]);
+
+            return response()->json(['errors' => ['Pertanggungjawaban gagal disimpan. Silakan coba lagi.']], 500);
+        }
+
+        return response()->json(['success' => 'Data Added successfully.']);
     }
 
-
     public function deleteData(Request $request) {
-        if($request->ajax())
-        {
-            DB::table('detail_pertanggungjawaban')
-                ->where('id', $request->id)
-                ->delete();
-            echo '<div class="alert alert-success">Data Dihapus!</div>';
-        }
+        $detail = DB::table('detail_pertanggungjawaban')->where('id', $request->id)->first();
+        abort_unless($detail, 404);
+        $this->accessiblePengajuanOrAbort($detail->id_pengajuan);
+        $this->ensureEditable($detail->id_pengajuan);
 
+        DB::table('detail_pertanggungjawaban')->where('id', $detail->id)->delete();
 
+        return response()->json(['success' => 'Data Dihapus!']);
     }
 
     function approve(Request $request, $id) {
@@ -462,26 +455,24 @@ class PertanggungjawabanController extends Controller
         $jabatan = auth()->user()->jabatan;
         $isSuperadmin = in_array($jabatan, ['superadmin', 'admin'], true);
 
-        if ($data->pj_status == 0 && ($jabatan == "Direktur Operasional" || $isSuperadmin)) {
-            $data->update([
-                'pj_status' => 1,
-                'pj_operasional' => auth()->user()->name,
-                'pj_operasional_at' => now(),
+        $tahap = [
+            0 => ['Direktur Operasional', 'pj_operasional'],
+            1 => ['Finance', 'pj_finance'],
+            2 => ['Owner', 'pj_owner'],
+        ][(int) $data->pj_status] ?? null;
+
+        $disetujui = $tahap && ($jabatan == $tahap[0] || $isSuperadmin)
+            && Finish_pertanggungjawaban::where('id_pengajuan', $data->id)->exists()
+            && Pengajuan::whereKey($data->id)->where('pj_status', $data->pj_status)->update([
+                'pj_status' => $data->pj_status + 1,
+                $tahap[1] => auth()->user()->name,
+                $tahap[1].'_at' => now(),
             ]);
-        } elseif ($data->pj_status == 1 && ($jabatan == "Finance" || $isSuperadmin)) {
-            $data->update([
-                'pj_status' => 2,
-                'pj_finance' => auth()->user()->name,
-                'pj_finance_at' => now(),
-            ]);
-        } elseif ($data->pj_status == 2 && ($jabatan == "Owner" || $isSuperadmin)) {
-            $data->update([
-                'pj_status' => 3,
-                'pj_owner' => auth()->user()->name,
-                'pj_owner_at' => now(),
-            ]);
+
+        if (!$disetujui) {
+            return redirect()->back()->withErrors(['Pertanggungjawaban ini belum bisa Anda setujui pada tahap sekarang.']);
         }
-        
+
         return redirect()->back()->with(['success' => 'Pertanggungjawaban berhasil disetujui']);
     }
 

@@ -40,4 +40,7 @@ return [
 
     'timeout' => (int) env('ACCURATE_API_TIMEOUT', 60),
 
+    // Periksa sertifikat TLS Accurate. Matikan (false) hanya sementara, kalau CA bundle di server bermasalah.
+    'verify_ssl' => filter_var(env('ACCURATE_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN),
+
 ];

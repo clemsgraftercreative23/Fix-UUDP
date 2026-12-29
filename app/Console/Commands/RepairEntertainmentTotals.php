@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Reimbursement;
+use App\Support\ActivityLogger;
 use App\Support\EntertainmentTotal;
 use Illuminate\Console\Command;
 
@@ -28,10 +29,20 @@ class RepairEntertainmentTotals extends Command
         }
 
         $repaired = 0;
-        $query->chunkById(200, function ($rows) use ($dryRun, &$repaired) {
+        $skipped = 0;
+        $query->chunkById(200, function ($rows) use ($dryRun, &$repaired, &$skipped) {
             foreach ($rows as $row) {
                 $detailRowCount = EntertainmentTotal::detailRowCount((int) $row->id);
                 $computed = EntertainmentTotal::computeForReimbursement((int) $row->id);
+
+                $stored = $row->only(array_keys($computed));
+                foreach ($computed as $column => $value) {
+                    if ((float) $value == 0.0 && (float) $stored[$column] > 0) {
+                        $this->warn(sprintf('id=%d no=%s dilewati: %s %s akan menjadi 0, cek manual', $row->id, $row->no_reimbursement, $column, $stored[$column]));
+                        $skipped++;
+                        continue 2;
+                    }
+                }
 
                 if (!EntertainmentTotal::shouldSyncStoredTotals((int) $row->nominal_pengajuan, $computed, $detailRowCount)) {
                     continue;
@@ -57,11 +68,26 @@ class RepairEntertainmentTotals extends Command
 
                 if (!$dryRun) {
                     Reimbursement::whereId($row->id)->update($computed);
+                    ActivityLogger::log(
+                        'reimbursement-entertaiment',
+                        'repair_totals',
+                        'Total diperbaiki dari baris detail',
+                        $row->no_reimbursement,
+                        'reimbursement',
+                        $row->id,
+                        ['sebelum' => $stored, 'sesudah' => $computed],
+                        'System',
+                        'system'
+                    );
                 }
 
                 $repaired++;
             }
         });
+
+        if ($skipped > 0) {
+            $this->warn(sprintf('%d klaim dilewati.', $skipped));
+        }
 
         if ($repaired === 0) {
             $this->info('No entertainment reimbursement totals needed repair.');

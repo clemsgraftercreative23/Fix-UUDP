@@ -271,7 +271,7 @@
 
            if(data.errors)
             {
-             alert('Data gagal disimpan!');
+             alert('Data gagal disimpan! ' + data.errors.join(' '));
             }
             if(data.success)
             {
@@ -306,7 +306,7 @@
         //      var html = '';
         //      if(data.errors)
         //      {
-        //      alert('Data gagal disimpan!');
+        //      alert('Data gagal disimpan! ' + data.errors.join(' '));
         //      }
         //      if(data.success)
         //      {
@@ -354,6 +354,8 @@
        $('#ok_button').click(function(){
            $.ajax({
            url:"project/destroy/"+id,
+           method: 'POST',
+           data: {_token: '{{ csrf_token() }}'},
            beforeSend:function(){
            $('.loader').css("visibility", "visible");
            $("#ok_button").prop("disabled", true);
@@ -364,12 +366,11 @@
            $('#confirmModal').modal('hide');
            }, 1000);
            $("#body-unset").css("padding-right", "unset");
-           alert('Data berhasil dihapus!');
+           alert(data.errors ? 'Data gagal dihapus! ' + data.errors.join(' ') : 'Data berhasil dihapus!');
            
            },
            complete: function(){
            $('.loader').css("visibility", "hidden");
-           alert('Data berhasil dihapus!');
            $('#confirmModal').modal('hide');
            location.reload();
            }

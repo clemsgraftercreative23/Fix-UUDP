@@ -43,6 +43,12 @@ class JabatanClassifier
         return self::isAdmin($jabatan);
     }
 
+    /** Admin selalu boleh; selain itu harus salah satu dari $roles. */
+    public static function hasRole(?string $jabatan, array $roles): bool
+    {
+        return self::isAdmin($jabatan) || in_array($jabatan, $roles, true);
+    }
+
     /** The two jabatans treated as full admin throughout this app (sidebar's whole "Setting" menu is gated on this same check). */
     public static function isAdmin(?string $jabatan): bool
     {

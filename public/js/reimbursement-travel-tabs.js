@@ -486,13 +486,6 @@
 
   window.rtTravelClearAllDraftStorage = clearAllDraftStorageForMain;
 
-  function updateFormTravelAction($form, newTravelId) {
-    let action = $form.attr('action') || '';
-    if (!action) return;
-    action = action.split('?')[0];
-    $form.attr('action', action.replace(/\/(\d+)(\/?)$/, '/' + newTravelId + '$2'));
-  }
-
   var saveTimer;
   function schedulePersist() {
     clearTimeout(saveTimer);
@@ -500,12 +493,6 @@
       const $p = $('#rt-travel-item-pane');
       if ($p.length) persistCurrentPane($p);
     }, 350);
-  }
-
-  function partialUrl(url) {
-    const base = url.split('#')[0];
-    const sep = base.indexOf('?') >= 0 ? '&' : '?';
-    return base + sep + 'rt_partial=1';
   }
 
   function escapeHtmlRt(s) {
@@ -1055,46 +1042,12 @@
     }
   }
 
-  /**
-   * Load another travel item via partial HTML; tab bar is re-rendered from merged state after inject.
-   * @param {boolean} updateUrl — when true, sync address bar with replaceState (no extra history entries).
-   */
-  function loadTravelItemTabPartial($pane, url, newTravelId, updateUrl) {
-    const $form = $pane.closest('form');
-    const mainId = readMainIdAttr($pane);
-    $pane.addClass('rt-pane-loading');
-    $.ajax({
-      url: partialUrl(url),
-      type: 'GET',
-      cache: false,
-      headers: { 'X-RT-Partial': '1', 'X-Requested-With': 'XMLHttpRequest' },
-      success: function (html) {
-        $pane.html(html);
-        $pane.attr('data-travel-id', newTravelId);
-        if ($form.length) {
-          updateFormTravelAction($form, newTravelId);
-        }
-        if (window.TravelUpload && typeof window.TravelUpload.syncDetailRowIndices === 'function') {
-          window.TravelUpload.syncDetailRowIndices($pane);
-        }
-        pruneDeletedTravelTabState($pane, mainId);
-        refreshTravelTabLabelsFromV2Drafts($pane, mainId);
-        renderTravelTabsFromState($pane, mainId, newTravelId);
-        restorePaneFull($pane);
-        window.rtInitTravelItemPane($pane);
-        afterPaneHydrated($pane);
-        if (updateUrl !== false && window.history && window.history.replaceState) {
-          window.history.replaceState(window.history.state, '', url.split('?')[0]);
-        }
-        $(document).trigger('rtTravelTabLoaded', [$pane, newTravelId]);
-      },
-      error: function () {
-        window.location.href = url.split('?')[0];
-      },
-      complete: function () {
-        $pane.removeClass('rt-pane-loading');
-      }
-    });
+  /** Opens a saved travel day. */
+  function openTravelDay(url) {
+    // This form only creates a new day (save-item/{claim}). A saved day is edited on
+    // the full edit page: loading it in here used to swap the claim id in the form
+    // action for the day id, so the save went to a different claim.
+    window.location.href = url.split('?')[0];
   }
 
   function initMaskMoney($pane) {
@@ -1271,11 +1224,7 @@
    * the form is posted via AJAX; the controller (see
    * TravelReimbursementController::respondAfterTravelSave()) returns the same
    * redirect target as JSON instead of a real redirect, and this decides what
-   * to do with it: swap the existing pane in place for an add-item URL
-   * (reusing loadTravelItemTabPartial(), the exact same mechanism tab-
-   * switching already uses), or navigate away for anything else (e.g. the
-   * approval list -- that's a real destination change, not a same-page
-   * update).
+   * to do with it: go there.
    */
   function rtRemoveFormAlert($form) {
     $form.find('.rt-ajax-alert').remove();
@@ -1345,8 +1294,7 @@
 
       // The just-submitted tab's local draft (autosaved while typing, see
       // schedulePersist()/persistCurrentPane()) is now stale -- its data is
-      // already on the server. Both loadTravelItemTabPartial() below and a
-      // plain page load always call restorePaneFull(), which reapplies
+      // already on the server. A page load always calls restorePaneFull(), which reapplies
       // whatever draft is sitting in localStorage for this (mainId, travelId)
       // on top of the freshly-fetched server data. Leaving the old draft in
       // place meant any leftover/abandoned edit from a previous visit to this
@@ -1355,21 +1303,8 @@
       // could even resurrect someone else's old unsaved edit).
       clearStorageForPane($pane);
 
-      // Only a "stay on this same tab" redirect target (add-item/{main}/{travel}
-      // with the identical numeric travel id) is refreshed in place -- reusing
-      // loadTravelItemTabPartial(), the exact mechanism tab-switching already
-      // uses. Anything else (a new tab was just created, or the target is a
-      // genuinely different page like the approval list) still navigates for
-      // now; the tab bar's own client-side draft-state bookkeeping isn't
-      // something this save path should risk getting out of sync with blind.
       const url = String(resp.redirect_url || '');
-      const sameItemMatch = url.match(/\/add-item\/(\d+)\/(\d+)(?:[/?#]|$)/);
-      const currentTravelId = String(readTravelIdAttr($pane));
-
-      if (sameItemMatch && sameItemMatch[2] === currentTravelId) {
-        loadTravelItemTabPartial($pane, url, sameItemMatch[2], true);
-        rtShowSaveSuccess(resp.message);
-      } else if (url) {
+      if (url) {
         window.location.href = url;
       } else {
         rtShowSaveSuccess(resp.message);
@@ -1525,7 +1460,7 @@
 
       if (newTravelId === currentId) return;
 
-      loadTravelItemTabPartial($pane, url, newTravelId, true);
+      openTravelDay(url);
     });
 
     $(document).on('click', '#rt-travel-item-pane .js-rt-remove-new-item', function (e) {
@@ -1577,14 +1512,19 @@
       renderTravelTabsFromState($pane, mainId, readTravelIdAttr($pane));
     });
 
-    $(document).on('click', '#rt-travel-item-pane a.tab-close-link:not(.js-rt-remove-new-item)', function () {
+    $(document).on('click', '#rt-travel-item-pane a.tab-close-link:not(.js-rt-remove-new-item)', function (e) {
+      // Prevented already: the inline confirm() was cancelled.
+      if (e.isDefaultPrevented()) return;
+      e.preventDefault();
       const href = String(this.getAttribute('href') || '');
       const tid = travelIdFromDeleteHref(href);
-      if (!tid) return true;
       const $pane = $('#rt-travel-item-pane');
-      const mainId = readMainIdAttr($pane);
-      clearStorageForTravelId(mainId, tid);
-      return true;
+      if (tid) {
+        clearStorageForTravelId(readMainIdAttr($pane), tid);
+      }
+      // Deleting is a POST with the CSRF token, never a plain link.
+      const $token = $pane.closest('form').find('input[name="_token"]').first().clone();
+      $('<form method="POST" style="display:none"></form>').attr('action', href).append($token).appendTo(document.body).trigger('submit');
     });
 
     window.addEventListener('popstate', function () {
@@ -1610,7 +1550,7 @@
       if (String(readTravelIdAttr($pane)) === String(travelFromUrl)) return;
       persistCurrentPane($pane);
       const baseUrl = path + (window.location.search || '');
-      loadTravelItemTabPartial($pane, baseUrl.split('?')[0], travelFromUrl, false);
+      openTravelDay(baseUrl);
     });
 
     $(document).on('submit', 'form:has(#rt-travel-item-pane)', function (e) {

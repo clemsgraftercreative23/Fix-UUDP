@@ -73,6 +73,11 @@
                         {{ session()->get('success') }}
                     </div>
                 @endif
+                @if(session()->has('warning'))
+                    <div class="alert alert-warning">
+                        {{ session()->get('warning') }}
+                    </div>
+                @endif
                 @if ($errors->any())
                     @foreach ($errors->all() as $error)
                         <div class="alert alert-danger">

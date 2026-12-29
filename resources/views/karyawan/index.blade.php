@@ -205,8 +205,11 @@
     $('#delete_form').on('submit', function(event){
         event.preventDefault();
           $.ajax({
-            url:"delete-karyawan  ",
+            url:"delete-karyawan",
             method:"POST",
+            error: function(xhr) {
+                swal("Gagal!", (xhr.responseJSON && xhr.responseJSON.message) || "Silakan coba lagi", "error");
+            },
             data: new FormData(this),
             contentType: false,
             cache:false,

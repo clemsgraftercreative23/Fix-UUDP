@@ -52,6 +52,7 @@
     </style>
 </head>
 @php
+if (!function_exists('entertainmentStatusLabel')) {
 function nominal($angka){
     $hasil_rupiah = number_format((float) $angka,0,'.',',');
     return $hasil_rupiah;
@@ -68,6 +69,7 @@ function entertainmentStatusLabel($s) {
         10 => 'DRAFT',
     ];
     return $map[(int) $s] ?? (string) $s;
+}
 }
 $signRow = $data->last();
 $printStatus = request('status');

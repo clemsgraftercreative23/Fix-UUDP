@@ -23,6 +23,9 @@ class ReceiptOcrVerifier
     /** @var string[] */
     private const SUPPORTED_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
 
+    /** Struk "unavailable" (OCR sedang mati) dicek lagi setelah jeda ini, supaya simpan form tidak menunggu OCR yang sama terus. */
+    private const RECHECK_UNAVAILABLE_AFTER_MINUTES = 60;
+
     private OcrClientInterface $client;
 
     public function __construct(?OcrClientInterface $client = null)
@@ -142,9 +145,9 @@ class ReceiptOcrVerifier
     /**
      * Runs OCR now on the first not-yet-checked attachment for a detail row
      * (ocr_status IS NULL -- carried forward from a "kept" resave that never
-     * re-uploads, or from before this feature existed), persisting the
-     * result onto that attachment record so it isn't re-checked again next
-     * time. Lets a row that was never actually OCR'd catch up and become
+     * re-uploads, or from before this feature existed; or 'unavailable' because
+     * the OCR service was down at the time), persisting the result onto that
+     * attachment record so it isn't re-checked again next time. Lets a row that was never actually OCR'd catch up and become
      * dedup-able instead of staying silently unverified forever.
      *
      * @return string normalized extracted invoice number, or '' if there was
@@ -154,7 +157,16 @@ class ReceiptOcrVerifier
     {
         $attachment = ReimbursementAttachment::where('detail_type', $detailType)
             ->where('detail_id', $detailId)
-            ->whereNull('ocr_status')
+            // Bukti pendukung (mis. bukti transfer) tidak pernah di-OCR.
+            ->where('doc_type', '!=', 'proof')
+            ->where(function ($query) {
+                $query->whereNull('ocr_status')->orWhere(function ($query) {
+                    $query->where('ocr_status', 'unavailable')->where(function ($query) {
+                        $query->whereNull('ocr_checked_at')
+                            ->orWhere('ocr_checked_at', '<', now()->subMinutes(self::RECHECK_UNAVAILABLE_AFTER_MINUTES));
+                    });
+                });
+            })
             ->orderBy('id')
             ->first();
 

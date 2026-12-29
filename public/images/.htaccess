@@ -1,0 +1,5 @@
+# Folder ini berisi file upload dari user. Jangan pernah menjalankan script di sini,
+# walaupun ada file .php yang lolos validasi.
+<FilesMatch "(?i)\.(php\d*|phtml|phar|pht|phps|cgi|pl|py|sh|shtml|htaccess)$">
+    Require all denied
+</FilesMatch>

@@ -49,7 +49,7 @@ class ReimbursementDuplicateGuard
      *
      * @return int[]
      */
-    private static function nonBlockingStatuses(): array
+    public static function nonBlockingStatuses(): array
     {
         return [self::STATUS_REJECTED, self::STATUS_DRAFT];
     }
@@ -568,6 +568,11 @@ class ReimbursementDuplicateGuard
      *  - Travel cost-line rows (no_invoice/amount on reimbursement_travel_details,
      *    date from their parent reimbursement_travel leg -- can differ per day
      *    within one trip);
+     *  - Travel days (no_invoice on reimbursement_travel, where every claim since
+     *    the Sep 2026 redesign keeps it): the document covers one expense row or
+     *    all rows of that day, so either amount counts as a match. The allowance
+     *    is on no invoice and is left out; a day that only refers to somebody
+     *    else's document claims nothing and is skipped;
      *  - Entertainment cost-line rows (no_invoice/amount on
      *    reimbursement_entertaiments, date from the submission header since
      *    every row in one Entertainment submission shares the same event date);
@@ -617,6 +622,28 @@ class ReimbursementDuplicateGuard
             ->contains($amountMatches);
 
         if ($inTravelDetails) {
+            return true;
+        }
+
+        $inTravelDays = ReimbursementTravel::with('details')
+            ->where('no_invoice', $number)
+            ->whereNull('reference_reimbursement_id')
+            ->whereDate('date', $date)
+            ->whereIn('reimbursement_id', Reimbursement::whereNotIn('status', self::nonBlockingStatuses())
+                ->when($excludeReimbursementId, function ($query) use ($excludeReimbursementId) {
+                    $query->where('id', '!=', $excludeReimbursementId);
+                })
+                ->select('id'))
+            ->get()
+            ->contains(function ($day) use ($amountMatches) {
+                $amounts = $day->details->pluck('amount');
+
+                return $amounts->push($amounts->sum())->contains(function ($existing) use ($amountMatches) {
+                    return (float) $existing > 0 && $amountMatches($existing);
+                });
+            });
+
+        if ($inTravelDays) {
             return true;
         }
 

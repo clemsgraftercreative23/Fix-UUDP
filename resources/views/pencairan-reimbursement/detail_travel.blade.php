@@ -44,6 +44,11 @@
                             {{ session()->get('success') }}
                         </div>
                         @endif
+                        @if(session()->has('warning'))
+                        <div class="alert alert-warning">
+                            {{ session()->get('warning') }}
+                        </div>
+                        @endif
                         @if ($errors->any())
                             @foreach ($errors->all() as $error)
                                 <div class="alert alert-danger">
@@ -398,61 +403,23 @@
                             '1-1960' => '1-1960 (Flash Fleet BCA)',
                         ];
 
-                        $costTypeLabels = [
-                            'allowance' => 'Allowance',
-                            'simcard' => 'SIM Card',
-                            'flight' => 'Flight',
-                            'rentalcar' => 'Rental Car',
-                            'hotel' => 'Hotel',
-                            'toll' => 'Toll',
-                            'gasoline' => 'Gasoline',
-                            'taxi' => 'Taxi',
-                            'train' => 'Train',
-                            'others' => 'Others',
-                        ];
-
-                        $bdcBreakdown = [];
-                        foreach ($costTypeLabels as $key => $label) {
-                            $field = $key . '_bdc';
-                            $amount = (int) ($data->{$field} ?? 0);
-                            if ($amount > 0) {
-                                $bdcBreakdown[] = ['key' => $key, 'label' => $label, 'amount' => $amount];
-                            }
-                        }
-
-                        $cashBreakdown = [];
-                        foreach ($costTypeLabels as $key => $label) {
-                            if ($key === 'allowance') {
-                                continue;
-                            }
-                            $field = $key . '_cash';
-                            $amount = (int) ($data->{$field} ?? 0);
-                            if ($amount > 0) {
-                                $cashBreakdown[] = ['key' => $key, 'label' => $label, 'amount' => $amount];
-                            }
-                        }
-
-                        $allowanceBreakdown = [];
-                        $allowanceAmount = (int) ($allowance ?? 0);
-                        if ($allowanceAmount > 0) {
-                            $allowanceBreakdown[] = ['key' => 'allowance', 'label' => 'Allowance', 'amount' => $allowanceAmount];
-                        }
+                        $settlementAmounts = \App\Support\SettlementAmounts::travel($data);
 
                         $groups = [
                             'BDC' => [
                                 'method_name' => 'metode_bdc',
-                                'items' => $bdcBreakdown,
-                                'total' => array_sum(array_column($bdcBreakdown, 'amount')),
+                                'items' => $settlementAmounts['BDC'],
+                                'total' => array_sum(array_column($settlementAmounts['BDC'], 'amount')),
                             ],
                             'ALLOWANCE' => [
                                 'method_name' => 'metode_allowance',
-                                'items' => $allowanceBreakdown,
-                                'total' => array_sum(array_column($allowanceBreakdown, 'amount')),
+                                'items' => $settlementAmounts['ALLOWANCE'],
+                                'total' => array_sum(array_column($settlementAmounts['ALLOWANCE'], 'amount')),
                             ],
                             'CASH' => [
                                 'method_name' => 'metode_cash',
-                                'items' => $cashBreakdown,
-                                'total' => array_sum(array_column($cashBreakdown, 'amount')),
+                                'items' => $settlementAmounts['CASH'],
+                                'total' => array_sum(array_column($settlementAmounts['CASH'], 'amount')),
                             ],
                         ];
                         $breakdownIndex = 0;
@@ -480,9 +447,6 @@
                                 </div>
                             </div>
                         </div>
-                        <input type="hidden" name="total_allowance" value="{{$groups['ALLOWANCE']['total']}}">
-                        <input type="hidden" name="total_cash" value="{{$groups['CASH']['total']}}">
-                        <input type="hidden" name="total_bdc" value="{{$groups['BDC']['total']}}">
 
                         @foreach ($groups as $groupLabel => $group)
                             @php $isBdcGroup = ($groupLabel === 'BDC'); @endphp
@@ -530,7 +494,6 @@
                                             <td>
                                                 <input type="hidden" name="breakdown_entries[{{$breakdownIndex}}][group]" value="{{$groupLabel}}">
                                                 <input type="hidden" name="breakdown_entries[{{$breakdownIndex}}][cost_key]" value="{{$itemBreakdown['key']}}">
-                                                <input type="hidden" name="breakdown_entries[{{$breakdownIndex}}][amount]" value="{{$itemBreakdown['amount']}}">
                                                 @if($isBdcGroup)
                                                     <input type="text" class="form-control" value="Excluded from Accurate journal" readonly>
                                                 @else
@@ -653,6 +616,8 @@
                                         </form>
                                     </div>
                                 @endif
+                            @elseif (\App\Support\AccurateSyncState::blockedReason($data) !== null)
+                                @include('pencairan-reimbursement._accurate_unresolved')
                             @else
                                 @if ($data->accurate_sync_status === 'reversed')
                                     <div class="alert alert-warning text-left" style="max-width:900px;margin:0 auto 12px auto;">

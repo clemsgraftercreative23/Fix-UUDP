@@ -14,6 +14,11 @@ class FonnteClient
             throw new \RuntimeException('Fonnte send failed or phone number is invalid');
         }
 
+        // Fonnte menjawab 200 dengan status:false untuk token salah atau perangkat terputus.
+        if (empty($result['status'])) {
+            throw new \RuntimeException('Fonnte rejected the message: ' . ($result['reason'] ?? 'no valid response'));
+        }
+
         return $result;
     }
 }

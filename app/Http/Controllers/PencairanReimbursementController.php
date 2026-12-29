@@ -13,22 +13,21 @@ use App\User;
 use App\Support\FonnteMessenger;
 use App\Support\EntertainmentTotal;
 use App\Support\AccurateJournalDate;
+use App\Support\AccurateSyncState;
+use App\Support\ActivityLogger;
+use App\Support\ClaimAccess;
 use App\Support\JabatanClassifier;
+use App\Support\SettlementAmounts;
 use App\Services\Accurate\AccurateApiTokenClient;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 class PencairanReimbursementController extends Controller
 {
-    /** @var string */
-    private $debugSessionId = '566b62';
-
-    /** @var string */
-    private $debugLogPath = 'debug-566b62.log';
-
     public function __construct()
     {
         $this->middleware('auth');
@@ -70,7 +69,7 @@ class PencairanReimbursementController extends Controller
                 $data = $data->where('reimbursement.reimbursement_type', '=', $request->type);
             }
 
-            if(auth()->user()->jabatan == 'karyawan') {
+            if(JabatanClassifier::isEmployeeLike(auth()->user()->jabatan)) {
                 $data = $data->where('reimbursement.id_user', auth()->user()->id);
             }
 
@@ -96,8 +95,13 @@ class PencairanReimbursementController extends Controller
 
                 if ((int) $data->status === 5 && JabatanClassifier::canSyncAccurate(auth()->user()->jabatan)) {
                     $button .= '<div style="margin-top:6px;">';
-                    if ($data->accurate_sync_status === 'synced') {
+                    $syncState = AccurateSyncState::of($data);
+                    if ($syncState === 'synced') {
                         $button .= '<button type="button" class="btn btn-success btn-sm" disabled>Accurate Synced</button>';
+                    } elseif ($syncState === AccurateSyncState::SYNCING) {
+                        $button .= '<button type="button" class="btn btn-secondary btn-sm" disabled>Menyinkronkan...</button>';
+                    } elseif ($syncState === AccurateSyncState::UNKNOWN) {
+                        $button .= '<a href="' . route('pencairan-reimbursement.show', $data->id) . '" class="btn btn-danger btn-sm">Cek hasil sync</a>';
                     } else {
                         $button .= '<button type="button" class="btn btn-warning btn-sm js-open-sync-accurate" data-sync-url="' . route('pencairan-reimbursement.sync-accurate', $data->id) . '">Sync Accurate</button>';
                     }
@@ -148,7 +152,7 @@ class PencairanReimbursementController extends Controller
     
     public function show($id)
     {
-        $data = Reimbursement::find($id);
+        $data = ClaimAccess::findViewableOrAbort($id);
         $kasbank = Kasbank::get();
         $user = User::find($data->id_user);
         $empNo = $user->idKaryawan ?? '';
@@ -171,8 +175,8 @@ class PencairanReimbursementController extends Controller
                 $metode_fleet = $fleetMethodRow->nama_list ?? "";
             }
 
-            $cash  = DB::select( "SELECT sum(subtotal) AS total FROM reimbursement_driver WHERE reimbursement_id = ? AND payment_type='Cash'", [$id])['0']->total;
-            $fleet  = DB::select( "SELECT sum(subtotal) AS total FROM reimbursement_driver WHERE reimbursement_id = ? AND payment_type='Fleet'", [$id])['0']->total;
+            $cash  = SettlementAmounts::driver($data, 'Cash');
+            $fleet  = SettlementAmounts::driver($data, 'Fleet');
 			
             return view('pencairan-reimbursement.detail',[
                 'data' => $data,
@@ -190,8 +194,8 @@ class PencairanReimbursementController extends Controller
             // $bdc = $cek['0']->total_bdc;
             // $cash = $cek['0']->total_cash;
             // $allowance = $cek['0']->allowance_cash;
-            $bdc  = DB::select( "SELECT SUM(amount) AS bdc FROM reimbursement_travel LEFT JOIN reimbursement_travel_details ON reimbursement_travel.id = reimbursement_travel_details.reimbursement_travel_id WHERE reimbursement_travel.reimbursement_id = ? AND payment_type='BDC'", [$id])['0']->bdc;
-            $cash  = DB::select( "SELECT SUM(amount) AS cash FROM reimbursement_travel LEFT JOIN reimbursement_travel_details ON reimbursement_travel.id = reimbursement_travel_details.reimbursement_travel_id WHERE reimbursement_travel.reimbursement_id = ? AND payment_type='Cash'", [$id])['0']->cash;
+            $bdc  = DB::select( "SELECT SUM(idr_rate) AS bdc FROM reimbursement_travel LEFT JOIN reimbursement_travel_details ON reimbursement_travel.id = reimbursement_travel_details.reimbursement_travel_id WHERE reimbursement_travel.reimbursement_id = ? AND reimbursement_travel_details.status='1' AND payment_type='BDC'", [$id])['0']->bdc;
+            $cash  = DB::select( "SELECT SUM(idr_rate) AS cash FROM reimbursement_travel LEFT JOIN reimbursement_travel_details ON reimbursement_travel.id = reimbursement_travel_details.reimbursement_travel_id WHERE reimbursement_travel.reimbursement_id = ? AND reimbursement_travel_details.status='1' AND payment_type='Cash'", [$id])['0']->cash;
             $allowance  = DB::select( "SELECT SUM(allowance) AS allowance FROM reimbursement_travel WHERE reimbursement_id = ?", [$id])['0']->allowance;
             
 
@@ -254,7 +258,7 @@ class PencairanReimbursementController extends Controller
             $detail  = DB::select( "SELECT * FROM reimbursement_entertaiments WHERE reimbursement_id = ?", [$id]);
 
             $bdc = (int) ($data->total_bdc ?? $computed['total_bdc']);
-            $cash = (int) ($data->total_cash ?? $computed['total_cash']);
+            $cash = SettlementAmounts::entertainmentCash($data);
             $metode_cash_ = $data->metode_cash ?? null;
             if ($metode_cash_ == null) {
                 $metode_cash = "";
@@ -281,10 +285,16 @@ class PencairanReimbursementController extends Controller
     
     public function update(Request $request, $id)
     {
-        //
+        if (!JabatanClassifier::hasRole(auth()->user()->jabatan, ['Owner'])) {
+            return redirect()->back()->withErrors(['Hanya Finance (Owner) atau Superadmin yang dapat memproses settlement.']);
+        }
+
         DB::beginTransaction();
         try {
-            $data = Reimbursement::findOrFail($id);
+            $data = Reimbursement::whereKey($id)->lockForUpdate()->firstOrFail();
+            if ((int) $data->status !== 3) {
+                throw new \Exception('Hanya reimbursement yang sudah disetujui dan belum dicairkan yang dapat diproses settlement.');
+            }
             $id_user = $data->id_user;
             $id_department = DB::table('users')->where('id', $id_user)->value('departmentId');
             if (empty($id_department) && !empty($data->reimbursement_department_id)) {
@@ -296,30 +306,29 @@ class PencairanReimbursementController extends Controller
                 throw new \Exception('Nama department tidak ditemukan. Silakan periksa master department terlebih dahulu.');
             }
             
-            $department = \App\Departemen::find($data->reimbursement_department_id);
-            $nominal = $data->nominal_pengajuan;
             $cek_type = (int) $data->reimbursement_type;
             $accuratePayload = $this->buildAccuratePayloadForSettlement($data, $request, $nama_department);
 
+            // (string): kolom ini NOT NULL, dan tidak semua jenis klaim mengisinya di form.
             if($cek_type==1) {
 
                 $data->update([
                     'status' => 5,
                     'tgl_pencairan' => date('Y-m-d H:i:s'),
-                    'metode_allowance' => $request->metode_allowance,
+                    'metode_allowance' => (string) $request->metode_allowance,
                     'metode_cash' => $request->metode_cash,
-                    'sumber' => $request->sumber,
-                    'penerima' => $request->penerima,
-                    'bank' => $request->bank,
-                    'no_rek' => $request->no_rek,
+                    'sumber' => (string) $request->sumber,
+                    'penerima' => (string) $request->penerima,
+                    'bank' => (string) $request->bank,
+                    'no_rek' => (string) $request->no_rek,
                     'akun_perkiraan' => $request->akun_perkiraan,
                     'metode_fleet' => $request->metode_fleet,
                     'akun_perkiraan_fleet' => $request->akun_perkiraan_fleet,
                     'penerima_fleet' => $request->penerima_fleet,
                     'bank_fleet' => $request->bank_fleet,
                     'no_rek_fleet' => $request->no_rek_fleet,
-                    'total_fleet' => str_replace(".", "", $request->total_fleet),
-                    'total_cash' => str_replace(".", "", $request->total_cash),
+                    'total_fleet' => SettlementAmounts::driver($data, 'Fleet'),
+                    'total_cash' => SettlementAmounts::driver($data, 'Cash'),
                     'accurate_payload_json' => $accuratePayload ? json_encode($accuratePayload, JSON_UNESCAPED_SLASHES) : null,
                     'accurate_synced_at' => null,
                     'accurate_sync_status' => $accuratePayload ? 'pending' : null,
@@ -333,12 +342,12 @@ class PencairanReimbursementController extends Controller
                 $updatePayload = [
                     'status' => 5,
                     'tgl_pencairan' => date('Y-m-d H:i:s'),
-                    'metode_allowance' => $request->metode_allowance,
+                    'metode_allowance' => (string) $request->metode_allowance,
                     'metode_cash' => $request->metode_cash,
-                    'sumber' => $request->sumber,
-                    'penerima' => $request->penerima,
-                    'bank' => $request->bank,
-                    'no_rek' => $request->no_rek,
+                    'sumber' => (string) $request->sumber,
+                    'penerima' => (string) $request->penerima,
+                    'bank' => (string) $request->bank,
+                    'no_rek' => (string) $request->no_rek,
                     'akun_perkiraan' => $request->akun_perkiraan,
                     'accurate_payload_json' => $accuratePayload ? json_encode($accuratePayload, JSON_UNESCAPED_SLASHES) : null,
                     'accurate_synced_at' => null,
@@ -356,6 +365,11 @@ class PencairanReimbursementController extends Controller
                 $data->update($updatePayload);
 
             }
+
+            DB::commit();
+            $this->logSettlementActivity($data, 'settle', 'Settlement diproses', [
+                'accurate_payload' => $accuratePayload,
+            ]);
 
             $nama_approval = ucfirst(auth()->user()->name);
 
@@ -386,7 +400,6 @@ class PencairanReimbursementController extends Controller
                 ]);
             }
 
-            DB::commit();
         return redirect()->back()->with(['success' => 'Data Berhasil Dicairkan']);
 
         } catch (\Throwable $th) {
@@ -400,30 +413,8 @@ class PencairanReimbursementController extends Controller
 
     public function syncAccurate(Request $request, $id)
     {
-        // #region agent log
-        Log::error('DBG566b62 syncAccurate entry', [
-            'reimbursement_id' => (int) $id,
-            'user_jabatan' => (string) auth()->user()->jabatan,
-        ]);
-        // #endregion
-        // #region agent log
-        $this->debugLog('pre-fix', 'H5', 'PencairanReimbursementController.php:syncAccurate:entry', 'Entered syncAccurate', [
-            'reimbursement_id' => (int) $id,
-            'user_jabatan' => (string) auth()->user()->jabatan,
-        ]);
-        // #endregion
-        $data = Reimbursement::findOrFail($id);
-
         if (!JabatanClassifier::canSyncAccurate(auth()->user()->jabatan)) {
             return redirect()->back()->withErrors(['Hanya Owner atau Finance yang dapat melakukan sync Accurate.']);
-        }
-
-        if ((int) $data->status !== 5) {
-            return redirect()->back()->withErrors(['Reimbursement belum berstatus SETTLED.']);
-        }
-
-        if ($data->accurate_sync_status === 'synced') {
-            return redirect()->back()->withErrors(['Data ini sudah tersinkron ke Accurate.']);
         }
 
         $today = now()->startOfDay();
@@ -437,102 +428,144 @@ class PencairanReimbursementController extends Controller
             return redirect()->back()->withErrors(['Tanggal jurnal tidak boleh melebihi tanggal sync (hari ini).']);
         }
 
-        $payload = json_decode($data->accurate_payload_json ?? '', true);
-        // #region agent log
-        $this->debugLog('pre-fix', 'H5', 'PencairanReimbursementController.php:syncAccurate:payload', 'Prepared payload for Accurate sync', [
-            'has_payload' => is_array($payload),
-            'detail_count' => is_array($payload) && isset($payload['detailAccount']) && is_array($payload['detailAccount']) ? count($payload['detailAccount']) : 0,
-            'already_synced' => !empty($data->accurate_synced_at),
-            'status' => (int) $data->status,
-        ]);
-        // #endregion
-        $hasDetail = is_array($payload)
-            && (
-                (!empty($payload['detailJournalVoucher']) && is_array($payload['detailJournalVoucher']))
-                || (!empty($payload['detailAccount']) && is_array($payload['detailAccount']))
-            );
-        if (!$hasDetail) {
-            $message = 'Payload Accurate belum tersedia. Hal ini biasanya terjadi karena total amounts kosong atau tidak valid saat settlement diproses. Silakan klik tombol "Reset Settlement" untuk kembali ke tahap settlement, kemudian pastikan semua nilai nominal sudah terisi dengan benar sebelum submit ulang.';
-            return redirect()->back()->withErrors([$message]);
-        }
-
-        // Finance dapat memilih tanggal jurnal; override nilai transDate bawaan (waktu settlement) dengan pilihan tersebut.
-        $payload['transDate'] = AccurateJournalDate::formatForAccurate($journalDate);
-
-        try {
-            $syncResult = $this->postAccurateJournal($payload);
-            // #region agent log
-            $this->debugLog('pre-fix', 'H5', 'PencairanReimbursementController.php:syncAccurate:result', 'Received sync result from Accurate client', [
-                'success' => (bool) ($syncResult['success'] ?? false),
-                'message_preview' => substr((string) ($syncResult['message'] ?? ''), 0, 220),
-            ]);
-            // #endregion
-
-            if (!($syncResult['success'] ?? false)) {
-                $message = $syncResult['message'] ?? 'Sync ke Accurate gagal.';
-                $data->update([
-                    'accurate_sync_status' => 'failed',
-                    'accurate_sync_message' => $message,
-                ]);
-                return redirect()->back()->withErrors([$message]);
+        $data = $this->changeSyncState($id, function (Reimbursement $data) use ($journalDate) {
+            if ((int) $data->status !== 5) {
+                return 'Reimbursement belum berstatus SETTLED.';
             }
 
-            $recordReference = \App\Support\AccurateOtherPaymentResponse::extractRecordReference($syncResult['raw'] ?? null);
+            if ($data->accurate_sync_status === 'synced') {
+                return 'Data ini sudah tersinkron ke Accurate.';
+            }
 
-            $data->update([
+            if ($blocked = AccurateSyncState::blockedReason($data)) {
+                return $blocked;
+            }
+
+            $payload = json_decode($data->accurate_payload_json ?? '', true);
+            if (!is_array($payload) || empty($payload['detailAccount'])) {
+                return 'Payload Accurate belum tersedia. Hal ini biasanya terjadi karena total amounts kosong atau tidak valid saat settlement diproses. Silakan klik tombol "Reset Settlement" untuk kembali ke tahap settlement, kemudian pastikan semua nilai nominal sudah terisi dengan benar sebelum submit ulang.';
+            }
+
+            // Finance dapat memilih tanggal jurnal; override nilai transDate bawaan (waktu settlement) dengan pilihan tersebut.
+            $payload['transDate'] = AccurateJournalDate::formatForAccurate($journalDate);
+
+            return [
                 'accurate_payload_json' => json_encode($payload, JSON_UNESCAPED_SLASHES),
-                'accurate_synced_at' => date('Y-m-d H:i:s'),
-                'accurate_sync_status' => 'synced',
+                'accurate_sync_status' => AccurateSyncState::SYNCING,
                 'accurate_sync_message' => null,
-                'accurate_record_id' => $recordReference['id'],
-                'accurate_record_no' => $recordReference['no'],
-                'accurate_reversed_at' => null,
-            ]);
+            ];
+        });
 
-            return redirect()->back()->with(['success' => 'Sinkronisasi Accurate berhasil.']);
-        } catch (\Throwable $th) {
-            $data->update([
-                'accurate_sync_status' => 'failed',
-                'accurate_sync_message' => $th->getMessage(),
-            ]);
-
-            return redirect()->back()->withErrors([$th->getMessage()]);
+        if (is_string($data)) {
+            return redirect()->back()->withErrors([$data]);
         }
+
+        try {
+            $syncResult = $this->postAccurateJournal(json_decode($data->accurate_payload_json, true));
+
+            if ($syncResult['success']) {
+                $recordReference = \App\Support\AccurateOtherPaymentResponse::extractRecordReference($syncResult['raw']);
+
+                $data->update([
+                    'accurate_payload_json' => json_encode($syncResult['payload'], JSON_UNESCAPED_SLASHES),
+                    'accurate_synced_at' => date('Y-m-d H:i:s'),
+                    'accurate_sync_status' => 'synced',
+                    'accurate_sync_message' => null,
+                    'accurate_record_id' => $recordReference['id'],
+                    'accurate_record_no' => $recordReference['no'],
+                    'accurate_reversed_at' => null,
+                ]);
+            } elseif (!$syncResult['unknown']) {
+                $data->update([
+                    'accurate_sync_status' => 'failed',
+                    'accurate_sync_message' => $syncResult['message'],
+                ]);
+            }
+        } catch (\Throwable $th) {
+            // Bisa terjadi setelah Accurate menerima pembayarannya, jadi jangan ditandai failed (nanti terkirim dua kali).
+            $syncResult = ['success' => false, 'unknown' => true, 'message' => $th->getMessage()];
+        }
+
+        if ($syncResult['success']) {
+            $this->logSettlementActivity($data, 'sync_accurate', 'Sinkronisasi Accurate berhasil', [
+                'accurate_record_id' => $data->accurate_record_id,
+                'accurate_record_no' => $data->accurate_record_no,
+                'warning' => $syncResult['warning'],
+            ]);
+
+            return redirect()->back()->with(array_filter([
+                'success' => 'Sinkronisasi Accurate berhasil.',
+                'warning' => $syncResult['warning'],
+            ]));
+        }
+
+        $this->logSettlementActivity($data, 'sync_accurate_failed', 'Sinkronisasi Accurate tidak berhasil', [
+            'hasil_diketahui' => !$syncResult['unknown'],
+            'message' => $syncResult['message'],
+        ]);
+
+        if ($syncResult['unknown']) {
+            Reimbursement::whereKey($data->id)->update([
+                'accurate_sync_status' => AccurateSyncState::UNKNOWN,
+                'accurate_sync_message' => $syncResult['message'],
+            ]);
+
+            return redirect()->back()->withErrors([
+                'Accurate tidak memberi jawaban yang pasti (' . $syncResult['message'] . '). Pembayaran mungkin sudah tercatat. '
+                . 'Silakan cek di Accurate, lalu catat hasilnya di halaman detail sebelum sync ulang.',
+            ]);
+        }
+
+        return redirect()->back()->withErrors([$syncResult['message']]);
     }
 
     public function resetSettlement($id)
     {
-        $data = Reimbursement::findOrFail($id);
-
         if (!JabatanClassifier::canReverseAccurateSync(auth()->user()->jabatan)) {
             return redirect()->back()->withErrors(['Hanya Finance (Owner) atau Superadmin yang dapat mereset settlement.']);
         }
 
-        if ((int) $data->status !== 5) {
-            return redirect()->back()->withErrors(['Hanya reimbursement dengan status SETTLED yang dapat direset.']);
-        }
-
-        if ($data->accurate_sync_status === 'synced') {
-            return redirect()->back()->withErrors(['Data ini sudah tersinkron ke Accurate. Klik "Reverse Sync Accurate" terlebih dahulu sebelum mereset settlement, supaya entri di Accurate ikut dibatalkan dan tidak jadi data ganda.']);
-        }
+        $previous = [];
 
         try {
-            $data->update([
-                'status' => 3, // Back to APPROVED_FINANCE
-                'tgl_pencairan' => null,
-                'accurate_payload_json' => null,
-                'accurate_synced_at' => null,
-                'accurate_sync_status' => null,
-                'accurate_sync_message' => null,
-                'accurate_record_id' => null,
-                'accurate_record_no' => null,
-                'accurate_reversed_at' => null,
-            ]);
+            $data = $this->changeSyncState($id, function (Reimbursement $data) use (&$previous) {
+                if ((int) $data->status !== 5) {
+                    return 'Hanya reimbursement dengan status SETTLED yang dapat direset.';
+                }
 
-            return redirect()->back()->with(['success' => 'Settlement telah direset. Silakan lakukan settlement ulang dengan pastikan semua nominal sudah terisi dengan benar.']);
-        } catch (\Throwable $th) {
+                if ($data->accurate_sync_status === 'synced') {
+                    return 'Data ini sudah tersinkron ke Accurate. Klik "Reverse Sync Accurate" terlebih dahulu sebelum mereset settlement, supaya entri di Accurate ikut dibatalkan dan tidak jadi data ganda.';
+                }
+
+                if ($blocked = AccurateSyncState::blockedReason($data)) {
+                    return $blocked;
+                }
+
+                $previous = $data->only(['tgl_pencairan', 'accurate_sync_status', 'accurate_payload_json']);
+
+                return [
+                    'status' => 3, // Back to APPROVED_FINANCE
+                    'tgl_pencairan' => null,
+                    'accurate_payload_json' => null,
+                    'accurate_synced_at' => null,
+                    'accurate_sync_status' => null,
+                    'accurate_sync_message' => null,
+                    'accurate_record_id' => null,
+                    'accurate_record_no' => null,
+                    'accurate_reversed_at' => null,
+                ];
+            });
+        } catch (\Illuminate\Database\QueryException $th) {
             return redirect()->back()->withErrors(['Gagal mereset settlement: ' . $th->getMessage()]);
         }
+
+        if (is_string($data)) {
+            return redirect()->back()->withErrors([$data]);
+        }
+
+        $this->logSettlementActivity($data, 'reset_settlement', 'Settlement direset', ['sebelumnya' => $previous]);
+
+        return redirect()->back()->with(['success' => 'Settlement telah direset. Silakan lakukan settlement ulang dengan pastikan semua nominal sudah terisi dengan benar.']);
     }
 
     public function reverseAccurateSync($id)
@@ -565,161 +598,151 @@ class PencairanReimbursementController extends Controller
                 'accurate_sync_status' => 'reversed',
                 'accurate_reversed_at' => date('Y-m-d H:i:s'),
             ]);
-
-            return redirect()->back()->with(['success' => 'Sinkronisasi Accurate berhasil direverse.']);
         } catch (\Throwable $th) {
             return redirect()->back()->withErrors(['Gagal reverse ke Accurate: ' . $th->getMessage()]);
         }
+
+        $this->logSettlementActivity($data, 'reverse_accurate', 'Sinkronisasi Accurate direverse', [
+            'accurate_record_id' => $data->accurate_record_id,
+            'accurate_record_no' => $data->accurate_record_no,
+            'sudah_tidak_ada_di_accurate' => $reverseResult['already_gone'],
+        ]);
+
+        return redirect()->back()->with(['success' => $reverseResult['already_gone']
+            ? 'Entri sudah tidak ada di Accurate. Status di sini ditandai sudah direverse.'
+            : 'Sinkronisasi Accurate berhasil direverse.']);
     }
 
-    private function normalizeMoney($value)
+    /**
+     * Jalan keluar dari status "unknown": Owner/Superadmin mengecek di Accurate,
+     * lalu mencatat apakah pembayarannya sudah ada atau belum.
+     */
+    public function resolveAccurateSync(Request $request, $id)
     {
-        if ($value === null) {
-            return 0;
+        if (!JabatanClassifier::canReverseAccurateSync(auth()->user()->jabatan)) {
+            return redirect()->back()->withErrors(['Hanya Owner/Superadmin yang dapat mencatat hasil pengecekan Accurate.']);
         }
 
-        return (int) preg_replace('/[^0-9]/', '', (string) $value);
+        $request->validate([
+            'outcome' => 'required|in:missing,exists',
+            'accurate_record_no' => 'nullable|string|max:100',
+        ]);
+        $exists = $request->input('outcome') === 'exists';
+
+        $data = $this->changeSyncState($id, function (Reimbursement $data) use ($request, $exists) {
+            if (AccurateSyncState::of($data) !== AccurateSyncState::UNKNOWN) {
+                return 'Hasil sync data ini sudah jelas, tidak perlu dicatat manual.';
+            }
+
+            if (!$exists) {
+                return [
+                    'accurate_sync_status' => 'failed',
+                    'accurate_sync_message' => 'Dicek manual: pembayaran belum ada di Accurate.',
+                ];
+            }
+
+            return [
+                'accurate_synced_at' => date('Y-m-d H:i:s'),
+                'accurate_sync_status' => 'synced',
+                'accurate_sync_message' => null,
+                'accurate_record_id' => null,
+                'accurate_record_no' => $request->input('accurate_record_no'),
+                'accurate_reversed_at' => null,
+            ];
+        });
+
+        if (is_string($data)) {
+            return redirect()->back()->withErrors([$data]);
+        }
+
+        $this->logSettlementActivity($data, 'resolve_accurate', 'Hasil sync Accurate dicatat manual', [
+            'sudah_ada_di_accurate' => $exists,
+            'accurate_record_no' => $data->accurate_record_no,
+        ]);
+
+        return redirect()->back()->with(['success' => $exists
+            ? 'Data ditandai sudah tersinkron ke Accurate.'
+            : 'Data ditandai belum ada di Accurate. Silakan sync ulang.']);
     }
 
+    /**
+     * Baca, periksa, lalu ubah status sync di bawah satu row lock, supaya dua klik
+     * bersamaan tidak bisa sama-sama lolos.
+     *
+     * @param callable $decide menerima Reimbursement; mengembalikan perubahan (array) atau pesan penolakan (string)
+     * @return Reimbursement|string
+     */
+    private function changeSyncState($id, callable $decide)
+    {
+        return DB::transaction(function () use ($id, $decide) {
+            $data = Reimbursement::whereKey($id)->lockForUpdate()->firstOrFail();
+            $changes = $decide($data);
+
+            if (is_string($changes)) {
+                return $changes;
+            }
+
+            $data->update($changes);
+
+            return $data;
+        });
+    }
+
+    private function logSettlementActivity(Reimbursement $data, $action, $description, array $meta = [])
+    {
+        $modules = [1 => 'reimbursement-driver', 2 => 'reimbursement-travel', 3 => 'reimbursement-entertaiment'];
+
+        ActivityLogger::log(
+            $modules[(int) $data->reimbursement_type] ?? 'reimbursement',
+            $action,
+            $description,
+            $data->no_reimbursement,
+            'reimbursement',
+            $data->id,
+            $meta
+        );
+    }
+
+    /**
+     * Payload other-payment/save.do, atau null kalau tidak ada yang dijurnal (mis. semua BDC).
+     * Nominal dari DB, hanya kode akun yang dari form.
+     */
     private function buildAccuratePayloadForSettlement(Reimbursement $data, Request $request, $nama_department)
     {
-        $detailJournalVoucher = [];
         $description = $data->no_reimbursement . " - " . $data->remark;
-        $reimbursementType = (int) $data->reimbursement_type;
-        $debugInfo = [];
-
-        if ($reimbursementType === 2) {
+        if ((int) $data->reimbursement_type === 2) {
             $description .= " (SETTLEMENT TRAVEL)";
-            $detailJournalVoucher = $this->buildTravelJournalVoucherLines($request, $nama_department);
-            $debugInfo['type'] = 'Travel';
-            $debugInfo['breakdown_entries'] = $request->input('breakdown_entries', []);
-        } elseif ($reimbursementType === 3) {
-            $debugInfo['type'] = 'Entertainment';
-            $total = $this->normalizeMoney($request->total);
-            $debugInfo['total'] = $request->total;
-            $debugInfo['total_normalized'] = $total;
-            
-            if ($total > 0) {
-                $detailJournalVoucher[] = [
-                    'accountNo' => $request->akun_perkiraan,
-                    'amount' => $total,
-                    'amountType' => 'DEBIT',
-                    'subsidiaryType' => 'EMPLOYEE',
-                    'employeeNo' => $request->employeeNo,
-                    'departmentName' => $nama_department,
-                ];
-                $detailJournalVoucher[] = [
-                    'accountNo' => $request->metode_cash,
-                    'amount' => $total,
-                    'amountType' => 'CREDIT',
-                    'subsidiaryType' => 'EMPLOYEE',
-                    'employeeNo' => $request->employeeNo,
-                    'departmentName' => $nama_department,
-                ];
-            }
-        } else {
-            $debugInfo['type'] = 'Driver';
-            $totalCash = $this->normalizeMoney($request->total_cash);
-            $totalFleet = $this->normalizeMoney($request->total_fleet);
-            $debugInfo['total_cash_raw'] = $request->total_cash;
-            $debugInfo['total_cash_normalized'] = $totalCash;
-            $debugInfo['total_fleet_raw'] = $request->total_fleet;
-            $debugInfo['total_fleet_normalized'] = $totalFleet;
-            
-            if ($totalCash > 0) {
-                $detailJournalVoucher[] = [
-                    'accountNo' => $request->akun_perkiraan,
-                    'amount' => $totalCash,
-                    'amountType' => 'DEBIT',
-                    'subsidiaryType' => 'EMPLOYEE',
-                    'employeeNo' => $request->employeeNo,
-                    'departmentName' => $nama_department,
-                ];
-                $detailJournalVoucher[] = [
-                    'accountNo' => $request->metode_cash,
-                    'amount' => $totalCash,
-                    'amountType' => 'CREDIT',
-                    'subsidiaryType' => 'EMPLOYEE',
-                    'employeeNo' => $request->employeeNo,
-                    'departmentName' => $nama_department,
-                ];
-            }
-            if ($totalFleet > 0) {
-                $detailJournalVoucher[] = [
-                    'accountNo' => $request->akun_perkiraan_fleet,
-                    'amount' => $totalFleet,
-                    'amountType' => 'DEBIT',
-                    'subsidiaryType' => 'EMPLOYEE',
-                    'employeeNo' => $request->employeeNo,
-                    'departmentName' => $nama_department,
-                ];
-                $detailJournalVoucher[] = [
-                    'accountNo' => $request->metode_fleet,
-                    'amount' => $totalFleet,
-                    'amountType' => 'CREDIT',
-                    'subsidiaryType' => 'EMPLOYEE',
-                    'employeeNo' => $request->employeeNo,
-                    'departmentName' => $nama_department,
-                ];
-            }
         }
 
-        if (empty($detailJournalVoucher)) {
-            // Log debug info for troubleshooting
-            Log::warning('Accurate Payload generation failed - empty detailJournalVoucher', [
-                'reimbursement_id' => $data->id,
-                'reimbursement_no' => $data->no_reimbursement,
-                'debug_info' => $debugInfo,
-            ]);
-            return null;
-        }
-
-        $detailAccount = [];
         $bankNo = '';
-        foreach ($detailJournalVoucher as $line) {
-            if (!is_array($line)) {
+        $detailAccount = [];
+        foreach ($this->settlementPayments($data, $request) as list($group, $amount, $accountNo, $method)) {
+            if ($amount <= 0) {
                 continue;
             }
 
-            $amountType = strtoupper(trim((string) ($line['amountType'] ?? '')));
-            $accountNo = trim((string) ($line['accountNo'] ?? ''));
-            $amount = (float) ($line['amount'] ?? 0);
-            if ($accountNo === '' || $amount <= 0) {
-                continue;
+            $accountNo = trim((string) $accountNo);
+            $method = trim((string) $method);
+            if ($accountNo === '') {
+                throw new \Exception('Akun perkiraan untuk ' . $group . ' wajib diisi.');
+            }
+            if ($method === '') {
+                throw new \Exception('Settlement method untuk ' . $group . ' wajib diisi.');
+            }
+            if ($bankNo !== '' && $bankNo !== $method) {
+                throw new \Exception('Settlement method harus sama untuk semua bagian klaim ini, karena Accurate mencatat satu bank per pembayaran.');
             }
 
-            if ($amountType === 'CREDIT' && $bankNo === '') {
-                $bankNo = $accountNo;
-                continue;
-            }
-
-            if ($amountType === 'DEBIT' || $amountType === '') {
-                $detailRow = [
-                    'accountNo' => $accountNo,
-                    'amount' => $amount,
-                ];
-                if (!empty($line['departmentName'])) {
-                    $detailRow['departmentName'] = $line['departmentName'];
-                }
-                $detailAccount[] = $detailRow;
-            }
+            $bankNo = $method;
+            $detailAccount[] = [
+                'accountNo' => $accountNo,
+                'amount' => (float) $amount,
+                'departmentName' => $nama_department,
+            ];
         }
 
         if (empty($detailAccount)) {
-            foreach ($detailJournalVoucher as $line) {
-                if (!is_array($line)) {
-                    continue;
-                }
-                $accountNo = trim((string) ($line['accountNo'] ?? ''));
-                $amount = (float) ($line['amount'] ?? 0);
-                if ($accountNo === '' || $amount <= 0) {
-                    continue;
-                }
-                $detailAccount[] = [
-                    'accountNo' => $accountNo,
-                    'amount' => $amount,
-                ];
-            }
+            return null;
         }
 
         return [
@@ -730,216 +753,113 @@ class PencairanReimbursementController extends Controller
         ];
     }
 
-    private function buildTravelJournalVoucherLines(Request $request, $nama_department)
+    /** @return array<int, array{0: string, 1: int, 2: ?string, 3: ?string}> [grup, nominal, akun perkiraan, kas/bank] */
+    private function settlementPayments(Reimbursement $data, Request $request)
     {
-        $detailJournalVoucher = [];
-        $breakdownEntries = (array) $request->input('breakdown_entries', []);
-        $groupTotals = [
-            'BDC' => 0,
-            'ALLOWANCE' => 0,
-            'CASH' => 0,
-        ];
+        $type = (int) $data->reimbursement_type;
 
-        if (!empty($breakdownEntries)) {
-            foreach ($breakdownEntries as $entry) {
-                $group = strtoupper(trim((string) ($entry['group'] ?? '')));
-                $amount = (int) ($entry['amount'] ?? 0);
-                $accountNo = trim((string) ($entry['account_no'] ?? ''));
+        if ($type === 1) {
+            return [
+                ['CASH', SettlementAmounts::driver($data, 'Cash'), $request->akun_perkiraan, $request->metode_cash],
+                ['FLEET', SettlementAmounts::driver($data, 'Fleet'), $request->akun_perkiraan_fleet, $request->metode_fleet],
+            ];
+        }
 
-                if ($amount <= 0 || !array_key_exists($group, $groupTotals)) {
-                    continue;
-                }
-                // BDC dikecualikan dari pembentukan jurnal Accurate.
-                if ($group === 'BDC') {
-                    continue;
-                }
+        if ($type !== 2) {
+            return [['CASH', SettlementAmounts::entertainmentCash($data), $request->akun_perkiraan, $request->metode_cash]];
+        }
 
-                if ($accountNo === '') {
-                    throw new \Exception('Akun perkiraan per cost type wajib diisi.');
-                }
+        $accounts = [];
+        foreach ((array) $request->input('breakdown_entries', []) as $entry) {
+            $accounts[($entry['group'] ?? '') . '/' . ($entry['cost_key'] ?? '')] = $entry['account_no'] ?? '';
+        }
 
-                $groupTotals[$group] += $amount;
-                $detailJournalVoucher[] = [
-                    'accountNo' => $accountNo,
-                    'amount' => $amount,
-                    'amountType' => 'DEBIT',
-                    'subsidiaryType' => 'EMPLOYEE',
-                    'employeeNo' => $request->employeeNo,
-                    'departmentName' => $nama_department,
-                ];
+        // BDC dikecualikan dari pembentukan jurnal Accurate.
+        $amounts = SettlementAmounts::travel($data);
+        $payments = [];
+        foreach (['ALLOWANCE' => $request->metode_allowance, 'CASH' => $request->metode_cash] as $group => $method) {
+            foreach ($amounts[$group] as $item) {
+                $payments[] = [$group, $item['amount'], $accounts[$group . '/' . $item['key']] ?? '', $method];
             }
-
-            $creditAccounts = [
-                'BDC' => trim((string) $request->metode_bdc),
-                'ALLOWANCE' => trim((string) $request->metode_allowance),
-                'CASH' => trim((string) $request->metode_cash),
-            ];
-
-            foreach ($groupTotals as $group => $totalAmount) {
-                if ($totalAmount <= 0) {
-                    continue;
-                }
-
-                if (empty($creditAccounts[$group])) {
-                    throw new \Exception('Settlement method untuk ' . $group . ' wajib diisi.');
-                }
-
-                $detailJournalVoucher[] = [
-                    'accountNo' => $creditAccounts[$group],
-                    'amount' => $totalAmount,
-                    'amountType' => 'CREDIT',
-                    'subsidiaryType' => 'EMPLOYEE',
-                    'employeeNo' => $request->employeeNo,
-                    'departmentName' => $nama_department,
-                ];
-            }
-
-            return $detailJournalVoucher;
         }
 
-        // Backward compatibility for old form payload.
-        $totalAllowance = $this->normalizeMoney($request->total_allowance);
-        $totalCash = $this->normalizeMoney($request->total_cash);
-        if ($totalAllowance > 0) {
-            $detailJournalVoucher[] = [
-                'accountNo' => $request->akun_perkiraan_allowance,
-                'amount' => $totalAllowance,
-                'amountType' => 'DEBIT',
-                'subsidiaryType' => 'EMPLOYEE',
-                'employeeNo' => $request->employeeNo,
-                'departmentName' => $nama_department,
-            ];
-            $detailJournalVoucher[] = [
-                'accountNo' => $request->metode_allowance,
-                'amount' => $totalAllowance,
-                'amountType' => 'CREDIT',
-                'subsidiaryType' => 'EMPLOYEE',
-                'employeeNo' => $request->employeeNo,
-                'departmentName' => $nama_department,
-            ];
-        }
-        if ($totalCash > 0) {
-            $detailJournalVoucher[] = [
-                'accountNo' => $request->akun_perkiraan_cash,
-                'amount' => $totalCash,
-                'amountType' => 'DEBIT',
-                'subsidiaryType' => 'EMPLOYEE',
-                'employeeNo' => $request->employeeNo,
-                'departmentName' => $nama_department,
-            ];
-            $detailJournalVoucher[] = [
-                'accountNo' => $request->metode_cash,
-                'amount' => $totalCash,
-                'amountType' => 'CREDIT',
-                'subsidiaryType' => 'EMPLOYEE',
-                'employeeNo' => $request->employeeNo,
-                'departmentName' => $nama_department,
-            ];
-        }
-
-        return $detailJournalVoucher;
+        return $payments;
     }
 
+    /**
+     * @return array success, unknown (terkirim tapi hasilnya tidak pasti), message, dan kalau berhasil:
+     *   raw, payload (yang benar-benar terkirim), warning
+     */
     private function postAccurateJournal(array $payload)
     {
-        $client = new AccurateApiTokenClient();
-        $payload = $this->prepareOtherPaymentPayload($payload);
-        // #region agent log
-        $this->debugLog('pre-fix', 'H5', 'PencairanReimbursementController.php:postAccurateJournal:entry', 'Calling Accurate API client', [
-            'payload_detail_count' => isset($payload['detailAccount']) && is_array($payload['detailAccount']) ? count($payload['detailAccount']) : 0,
-            'payload_has_description' => !empty($payload['description']),
-            'payload_bank_no' => isset($payload['bankNo']) ? (string) $payload['bankNo'] : '',
-        ]);
-        // #endregion
+        $client = app(AccurateApiTokenClient::class);
 
         if (!$client->isConfigured()) {
             return [
                 'success' => false,
+                'unknown' => false,
                 'message' => implode(' ', $client->configurationErrorMessages()),
             ];
         }
 
-        $result = $client->request('POST', '/accurate/api/other-payment/save.do', json_encode($payload, JSON_UNESCAPED_SLASHES));
+        $path = '/accurate/api/other-payment/save.do';
+        $warning = null;
+        $result = $client->request('POST', $path, json_encode($payload, JSON_UNESCAPED_SLASHES));
 
-        if (!($result['ok'] ?? false)) {
-            $message = $result['error'] ?? 'Sync ke Accurate gagal.';
-            $body = trim((string) ($result['body'] ?? ''));
-            $debugMeta = [
-                'dbg' => '566b62',
-                'app' => (string) $client->getApplicationName(),
-                'mode' => (string) $client->getSignMode(),
-                'status' => (int) ($result['status'] ?? 0),
-            ];
-            if (isset($result['debug']) && is_array($result['debug'])) {
-                $debugMeta['configured_mode'] = (string) ($result['debug']['configured_mode'] ?? '');
-                $debugMeta['current_mode'] = (string) ($result['debug']['current_mode'] ?? '');
-                $debugMeta['attempted_modes'] = array_values((array) ($result['debug']['attempted_modes'] ?? []));
-                $debugMeta['attempt_count'] = (int) ($result['debug']['attempt_count'] ?? 0);
-                $debugMeta['key_count'] = (int) ($result['debug']['key_count'] ?? 0);
-            }
+        if (!$result['ok'] && !$result['outcome_unknown'] && $this->isDepartmentMappingError($this->accurateErrorMessage($result))) {
+            $warning = 'Departemen ditolak Accurate (' . $this->accurateErrorMessage($result) . '), jadi pembayaran tercatat TANPA departemen. Silakan lengkapi departemennya di Accurate.';
+            $payload = $this->removeDepartmentNameFromPayload($payload);
+            $result = $client->request('POST', $path, json_encode($payload, JSON_UNESCAPED_SLASHES));
+        }
 
-            if ($body !== '') {
-                $decoded = json_decode($body, true);
-                if (is_array($decoded)) {
-                    $message = $decoded['d'] ?? $decoded['message'] ?? $message;
-                    if (is_array($message)) {
-                        $message = json_encode($message, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-                    }
-                } else {
-                    $message = $body;
-                }
-            }
-
-            // #region agent log
-            $this->debugLog('post-fix', 'H6', 'PencairanReimbursementController.php:postAccurateJournal:deptRetryCheck', 'Checking Accurate department resource rejection', [
-                'status' => (int) ($result['status'] ?? 0),
-                'message_preview' => substr((string) $message, 0, 220),
-            ]);
-            // #endregion
-
-            $isDepartmentMappingError = is_string($message)
-                && stripos($message, 'Departemen') !== false
-                && (
-                    stripos($message, 'tidak ditemukan') !== false
-                    || stripos($message, 'sudah dihapus') !== false
-                );
-
-            if ($isDepartmentMappingError) {
-                $retryPayload = $this->removeDepartmentNameFromPayload($payload);
-                $retryResult = $client->request('POST', '/accurate/api/other-payment/save.do', json_encode($retryPayload, JSON_UNESCAPED_SLASHES));
-
-                // #region agent log
-                $this->debugLog('post-fix', 'H6', 'PencairanReimbursementController.php:postAccurateJournal:deptRetryResult', 'Retried Accurate journal without departmentName', [
-                    'retry_ok' => (bool) ($retryResult['ok'] ?? false),
-                    'retry_status' => (int) ($retryResult['status'] ?? 0),
-                    'retry_body_preview' => substr((string) ($retryResult['body'] ?? ''), 0, 220),
-                ]);
-                // #endregion
-
-                if (($retryResult['ok'] ?? false) === true) {
-                    return [
-                        'success' => true,
-                        'message' => 'ok',
-                        'raw' => $retryResult['body'] ?? '',
-                    ];
-                }
-            }
-
-            if (is_string($message)) {
-                $message .= ' | dbg=' . json_encode($debugMeta, JSON_UNESCAPED_SLASHES);
-            }
-
+        if (!$result['ok']) {
             return [
                 'success' => false,
-                'message' => is_string($message) ? $message : 'Sync ke Accurate gagal.',
+                'unknown' => $result['outcome_unknown'],
+                'message' => $this->accurateErrorMessage($result, 'Sync ke Accurate gagal.'),
             ];
         }
 
         return [
             'success' => true,
+            'unknown' => false,
             'message' => 'ok',
-            'raw' => $result['body'] ?? '',
+            'raw' => $result['body'],
+            'payload' => $payload,
+            'warning' => $warning,
         ];
+    }
+
+    /** Pesan error dari Accurate ("d"/"message"), atau error koneksi, sebagai teks. */
+    private function accurateErrorMessage(array $result, $default = '')
+    {
+        $decoded = json_decode($result['body'], true);
+
+        if (is_array($decoded)) {
+            $message = $decoded['d'] ?? $decoded['message'] ?? $default;
+            if (is_array($message) && $message === array_filter($message, 'is_string')) {
+                return implode(' ', $message);
+            }
+
+            return is_string($message) ? $message : json_encode($message, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+
+        if ($result['error'] !== null) {
+            return $result['error'];
+        }
+
+        // Bukan JSON (mis. halaman error gateway): cukup kode HTTP-nya.
+        return $default . ' HTTP ' . $result['status'];
+    }
+
+    private function isDepartmentMappingError($message)
+    {
+        return stripos($message, 'Departemen') !== false && $this->isNotFoundMessage($message);
+    }
+
+    private function isNotFoundMessage($message)
+    {
+        return stripos($message, 'tidak ditemukan') !== false || stripos($message, 'sudah dihapus') !== false;
     }
 
     /**
@@ -951,7 +871,7 @@ class PencairanReimbursementController extends Controller
      */
     private function deleteAccurateOtherPayment(?string $recordId, ?string $recordNo)
     {
-        $client = new AccurateApiTokenClient();
+        $client = app(AccurateApiTokenClient::class);
 
         if (!$client->isConfigured()) {
             return [
@@ -966,28 +886,24 @@ class PencairanReimbursementController extends Controller
 
         $result = $client->request('DELETE', '/accurate/api/other-payment/delete.do?' . $query);
 
-        if (!($result['ok'] ?? false)) {
-            $message = $result['error'] ?? 'Reverse ke Accurate gagal.';
-            $body = trim((string) ($result['body'] ?? ''));
-            if ($body !== '') {
-                $decoded = json_decode($body, true);
-                if (is_array($decoded)) {
-                    $message = $decoded['d'] ?? $decoded['message'] ?? $message;
-                    if (is_array($message)) {
-                        $message = json_encode($message, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-                    }
-                } else {
-                    $message = $body;
-                }
-            }
+        if ($result['ok']) {
+            return ['success' => true, 'message' => 'ok', 'already_gone' => false];
+        }
 
+        if ($result['outcome_unknown']) {
             return [
                 'success' => false,
-                'message' => is_string($message) ? $message : 'Reverse ke Accurate gagal.',
+                'message' => 'Accurate tidak memberi jawaban yang pasti. Silakan klik Reverse sekali lagi: kalau entrinya sudah terhapus, status di sini akan ikut diperbarui.',
             ];
         }
 
-        return ['success' => true, 'message' => 'ok'];
+        $message = $this->accurateErrorMessage($result, 'Reverse ke Accurate gagal.');
+        if ($this->isNotFoundMessage($message)) {
+            // Sudah terhapus: percobaan sebelumnya yang jawabannya hilang, atau dihapus langsung di Accurate.
+            return ['success' => true, 'message' => $message, 'already_gone' => true];
+        }
+
+        return ['success' => false, 'message' => $message];
     }
 
     private function removeDepartmentNameFromPayload(array $payload)
@@ -1006,126 +922,17 @@ class PencairanReimbursementController extends Controller
         return $payload;
     }
 
-    private function prepareOtherPaymentPayload(array $payload)
-    {
-        if (!empty($payload['bankNo'])) {
-            return $payload;
-        }
-
-        $bankNo = $this->extractBankNoFromDetailJournal($payload);
-        if ($bankNo !== '') {
-            $payload['bankNo'] = $bankNo;
-        }
-
-        return $payload;
-    }
-
-    private function extractBankNoFromDetailJournal(array $payload)
-    {
-        if (!empty($payload['detailAccount']) && is_array($payload['detailAccount'])) {
-            foreach ($payload['detailAccount'] as $line) {
-                if (!is_array($line)) {
-                    continue;
-                }
-                $accountNo = trim((string) ($line['accountNo'] ?? ''));
-                if ($accountNo !== '') {
-                    return $accountNo;
-                }
-            }
-        }
-
-        if (!isset($payload['detailJournalVoucher']) || !is_array($payload['detailJournalVoucher'])) {
-            return '';
-        }
-
-        foreach ($payload['detailJournalVoucher'] as $line) {
-            if (!is_array($line)) {
-                continue;
-            }
-
-            $amountType = strtoupper(trim((string) ($line['amountType'] ?? '')));
-            $accountNo = trim((string) ($line['accountNo'] ?? ''));
-            if ($amountType === 'CREDIT' && $accountNo !== '') {
-                return $accountNo;
-            }
-        }
-
-        foreach ($payload['detailJournalVoucher'] as $line) {
-            if (!is_array($line)) {
-                continue;
-            }
-
-            $accountNo = trim((string) ($line['accountNo'] ?? ''));
-            if ($accountNo !== '') {
-                return $accountNo;
-            }
-        }
-
-        return '';
-    }
-
-    /**
-     * Append NDJSON debug logs for this debug session.
-     *
-     * @param string $runId
-     * @param string $hypothesisId
-     * @param string $location
-     * @param string $message
-     * @param array  $data
-     * @return void
-     */
-    private function debugLog($runId, $hypothesisId, $location, $message, array $data = [])
-    {
-        $targetPath = base_path($this->debugLogPath);
-        try {
-            $payload = [
-                'sessionId' => $this->debugSessionId,
-                'runId' => $runId,
-                'hypothesisId' => $hypothesisId,
-                'location' => $location,
-                'message' => $message,
-                'data' => $data,
-                'timestamp' => round(microtime(true) * 1000),
-            ];
-            // #region agent log
-            $endpoint = 'http://127.0.0.1:7625/ingest/321bb544-7e4d-4a89-891c-42b49f2a0f34';
-            $jsonPayload = json_encode($payload, JSON_UNESCAPED_SLASHES);
-            $httpContext = stream_context_create([
-                'http' => [
-                    'method' => 'POST',
-                    'header' => "Content-Type: application/json\r\nX-Debug-Session-Id: 566b62\r\n",
-                    'content' => $jsonPayload,
-                    'timeout' => 1,
-                    'ignore_errors' => true,
-                ],
-            ]);
-            @file_get_contents($endpoint, false, $httpContext);
-            // #endregion
-            $result = file_put_contents($targetPath, json_encode($payload, JSON_UNESCAPED_SLASHES).PHP_EOL, FILE_APPEND);
-            if ($result === false) {
-                Log::error('Agent debug log write failed', [
-                    'target' => $targetPath,
-                    'location' => $location,
-                ]);
-            }
-        } catch (\Throwable $e) {
-            Log::error('Agent debug log exception', [
-                'target' => $targetPath,
-                'location' => $location,
-                'error' => $e->getMessage(),
-            ]);
-        }
-    }
-
-    
     public function exportSettlement(Request $request)
     {
         $data = Reimbursement::leftJoin('master_project', 'reimbursement.id_project', 'master_project.id')
                     ->leftJoin('users', 'reimbursement.id_user', 'users.id')
                     ->select('reimbursement.*', 'master_project.nama', 'master_project.no_project', 'master_project.keterangan', 'users.name')
                     ->whereIn('status', [3, 5])
-                    ->where('reimbursement.reimbursement_type', 3)
                     ->orderBy('reimbursement.created_at', 'desc');
+
+        if (JabatanClassifier::isEmployeeLike(auth()->user()->jabatan)) {
+            $data = $data->where('reimbursement.id_user', auth()->user()->id);
+        }
 
         if (isset($request->start) && $request->start != "") {
             $data = $data->whereDate('reimbursement.created_at', '>=', $request->start);
@@ -1154,10 +961,7 @@ class PencairanReimbursementController extends Controller
             'department',
             'entertaiments',
             'drivers',
-            'travels.tripType',
-            'travels.hotelCondition',
             'travels.details.costType',
-            'rates',
         ]);
 
         $spreadsheet = new Spreadsheet();
@@ -1219,6 +1023,16 @@ class PencairanReimbursementController extends Controller
         $r = $headerRow + 1;
         $no = 1;
 
+        // Isian karyawan ditulis sebagai teks, supaya "=..." tidak dijalankan Excel sebagai formula.
+        $writeRow = function (array $values) use ($sheet, &$r) {
+            foreach (array_values($values) as $i => $value) {
+                if ($value !== '' && $value !== null) {
+                    $sheet->setCellValueExplicitByColumnAndRow($i + 1, $r, $value, is_string($value) ? DataType::TYPE_STRING : DataType::TYPE_NUMERIC);
+                }
+            }
+            $r++;
+        };
+
         foreach ($data as $row) {
             $base = [
                 $no,
@@ -1231,25 +1045,14 @@ class PencairanReimbursementController extends Controller
             ];
             $paidMark = ((int) $row->status === 5) ? 'PAID' : '';
 
-            if ($row->entertaiments->isEmpty()) {
-                $sheet->fromArray(array_merge($base, ['', '', '', '', '', '', '', (float) $row->nominal_pengajuan, $row->remark ?: '', '', $paidMark]), null, 'A' . $r);
-                $r++;
-            } else {
-                foreach ($row->entertaiments as $line) {
-                    $sheet->fromArray(array_merge($base, [
-                        $line->payment_type ?: '',
-                        $line->date ?: '',
-                        $line->attendance ?: '',
-                        $line->position ?: '',
-                        $line->place ?: '',
-                        $line->guest ?: '',
-                        (float) ($line->amount ?? 0),
-                        $row->remark ?: '',
-                        $line->remark ?: '',
-                        $paidMark,
-                    ]), null, 'A' . $r);
-                    $r++;
-                }
+            $lines = $this->settlementExportLines($row);
+            if (empty($lines)) {
+                $lines = [['', '', '', '', '', '', (float) $row->nominal_pengajuan, '']];
+            }
+
+            foreach ($lines as $line) {
+                $remarkDetail = array_pop($line);
+                $writeRow(array_merge($base, $line, [$row->remark ?: '', $remarkDetail, $paidMark]));
             }
 
             $no++;
@@ -1293,13 +1096,34 @@ class PencairanReimbursementController extends Controller
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ]);
 
-
     }
 
+    /** Baris rincian satu klaim: Payment Type, Detail Date, Attendance, Position, Place, Guest, Amount, Remark (Detail). */
+    private function settlementExportLines(Reimbursement $row)
+    {
+        $lines = [];
 
+        foreach ($row->entertaiments as $line) {
+            $lines[] = [
+                $line->payment_type ?: '', $line->date ?: '', $line->attendance ?: '', $line->position ?: '',
+                $line->place ?: '', $line->guest ?: '', (float) ($line->amount ?? 0), $line->remark ?: '',
+            ];
+        }
+
+        foreach ($row->drivers as $line) {
+            $lines[] = [$line->payment_type ?: '', $row->date ?: '', '', '', '', '', (float) $line->subtotal, $line->remark ?: ''];
+        }
+
+        foreach ($row->travels as $day) {
+            if ((float) $day->allowance > 0) {
+                $lines[] = ['Cash', $day->date ?: '', '', '', '', '', (float) $day->allowance, 'Allowance'];
+            }
+            foreach ($day->details as $line) {
+                $remark = implode(' - ', array_filter([optional($line->costType)->name, $line->remarks]));
+                $lines[] = [$line->payment_type ?: '', $day->date ?: '', '', '', $line->destination ?: '', '', (float) $line->idr_rate, $remark];
+            }
+        }
+
+        return $lines;
+    }
 }
-
-
-
-
-

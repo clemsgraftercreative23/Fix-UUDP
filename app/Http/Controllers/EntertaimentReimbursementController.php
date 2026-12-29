@@ -14,9 +14,16 @@ use App\Master_daftar_rencana;
 use DB;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use App\Support\ActivityLogger;
+use App\Support\ApprovalRollback;
+use App\Support\ApprovalStep;
+use App\Support\ClaimAccess;
 use App\Support\EntertainmentTotal;
+use App\Support\EvidenceUploadGuard;
 use App\Support\FonnteMessenger;
+use App\Support\JabatanClassifier;
 use App\Support\ReimbursementInquiryNoFilter;
 class EntertaimentReimbursementController extends Controller
 {
@@ -126,8 +133,10 @@ class EntertaimentReimbursementController extends Controller
      * Hard block on saving a cost-line row whose OCR-extracted No.
      * Invoice/Receipt number is already used elsewhere. Skips silently when
      * OCR couldn't read a number (blank never blocks -- see
-     * ReceiptOcrVerifier) or when re-saving a row leaves its own
-     * already-stored number unchanged.
+     * ReceiptOcrVerifier). A row that keeps its stored number is checked too:
+     * a draft or a rejected claim does not reserve its receipt, so another
+     * claim may have used it since. The row's own old copy never matches --
+     * it is already status 0 at this point.
      *
      * Checked by (invoice, event date, amount) rather than invoice number
      * alone -- the same receipt/invoice can legitimately be split across
@@ -138,19 +147,10 @@ class EntertaimentReimbursementController extends Controller
      *
      * @param mixed $amountRaw
      */
-    private function guardAgainstDuplicateEntertainmentRowInvoice(?int $excludeDetailId, string $normalizedInvoice, string $eventDate, $amountRaw): void
+    private function guardAgainstDuplicateEntertainmentRowInvoice(string $normalizedInvoice, string $eventDate, $amountRaw): void
     {
         if ($normalizedInvoice === '') {
             return;
-        }
-
-        if ($excludeDetailId) {
-            $current = \App\Support\DuplicateInvoiceChecker::normalizeNumber(
-                (string) (DB::table('reimbursement_entertaiments')->where('id', $excludeDetailId)->value('no_invoice') ?? '')
-            );
-            if ($normalizedInvoice === $current) {
-                return;
-            }
         }
 
         $invoiceError = \App\Support\ReimbursementDuplicateGuard::rejectionMessageForInvoiceLine(
@@ -159,7 +159,7 @@ class EntertaimentReimbursementController extends Controller
             \App\Support\ExchangeRateParser::parseFloat($amountRaw ?? '')
         );
         if ($invoiceError) {
-            throw \Illuminate\Validation\ValidationException::withMessages(['evidence' => [$invoiceError]]);
+            throw ValidationException::withMessages(['evidence' => [$invoiceError]]);
         }
     }
 
@@ -381,15 +381,15 @@ class EntertaimentReimbursementController extends Controller
             $newNames[] = $stored;
         }
 
-        if ($ocrEnabled) {
-            // No fresh file uploaded (attachment kept as-is) -- fall back to whatever this
-            // row already had rather than silently wiping out an already-OCR'd invoice number.
-            if ($extractedInvoice === '' && $oldDetailId > 0) {
-                $extractedInvoice = \App\Support\DuplicateInvoiceChecker::normalizeNumber(
-                    (string) (DB::table('reimbursement_entertaiments')->where('id', $oldDetailId)->value('no_invoice') ?? '')
-                );
-            }
+        // No fresh OCR read (attachment kept as-is, or OCR switched off) -- fall back to whatever
+        // this row already had rather than silently wiping out an already-OCR'd invoice number.
+        if ($extractedInvoice === '' && $oldDetailId > 0) {
+            $extractedInvoice = \App\Support\DuplicateInvoiceChecker::normalizeNumber(
+                (string) (DB::table('reimbursement_entertaiments')->where('id', $oldDetailId)->value('no_invoice') ?? '')
+            );
+        }
 
+        if ($ocrEnabled) {
             // Still nothing -- this row's evidence may simply have never been OCR'd
             // yet (e.g. attached before this feature existed). Give its still-
             // unchecked attachment(s) one chance to catch up now.
@@ -399,7 +399,6 @@ class EntertaimentReimbursementController extends Controller
             }
 
             $this->guardAgainstDuplicateEntertainmentRowInvoice(
-                $oldDetailId > 0 ? $oldDetailId : null,
                 $extractedInvoice,
                 (string) $request->date,
                 $request->amount[$rowIndex] ?? ''
@@ -678,15 +677,87 @@ class EntertaimentReimbursementController extends Controller
         ]);
     }
 
-    
+
+    /** Ganti semua baris detail klaim dengan isi form (baris & lampiran lama ikut lewat id_detail). */
+    private function saveEntertainmentRows(Request $request, Reimbursement $data): void
+    {
+        $rows = array_keys((array) $request->input('empty_zone', []));
+        if ($rows === []) {
+            throw ValidationException::withMessages(['empty_zone' => ['Detail reimbursement wajib diisi minimal satu baris.']]);
+        }
+
+        ReimbursementEntertaiment::where('reimbursement_id', $data->id)->update(['status' => 0]);
+
+        foreach ($rows as $i) {
+            // id_detail datang dari browser: hanya baris milik klaim ini yang diakui.
+            $old = ReimbursementEntertaiment::where('reimbursement_id', $data->id)
+                ->where('id', (int) $request->input('id_detail.' . $i))
+                ->first();
+
+            $new = new ReimbursementEntertaiment();
+            $new->reimbursement_id = $data->id;
+            foreach (['payment_type', 'empty_zone', 'attendance', 'position', 'place', 'guest', 'guest_position', 'company', 'type'] as $field) {
+                $new->$field = str_replace(".", "", $request->input($field . '.' . $i) ?? '');
+            }
+            $new->amount = \App\Support\ExchangeRateParser::normalizeForStorage($request->amount[$i] ?? 0);
+            $new->remark = $request->remark[$i] ?? null;
+            $new->evidence = '';
+            $new->status = 1;
+            $new->save();
+
+            $attachmentResult = $this->syncEntertainmentAttachments(
+                $request,
+                $i,
+                (int) $data->id,
+                (int) $new->id,
+                $old ? (int) $old->id : 0,
+                $old ? (string) $old->evidence : ''
+            );
+            $new->evidence = $attachmentResult['files'][0] ?? '';
+            $new->no_invoice = $attachmentResult['no_invoice'];
+            $new->save();
+        }
+
+        ReimbursementEntertaiment::where('reimbursement_id', $data->id)->where('status', 0)->delete();
+
+        $data->fill($this->syncEntertainmentParentTotals((int) $data->id))->syncOriginal();
+    }
+
+    /** WhatsApp ke pengaju dan atasannya setelah klaim diajukan (atau diajukan kembali). */
+    private function notifyEntertainmentSubmission(Reimbursement $data, bool $resubmit = false): void
+    {
+        $user = User::find($data->id_user);
+        if (!$user) {
+            return;
+        }
+
+        $action = $resubmit ? 'telah diajukan kembali' : 'telah diterima';
+        $amount = number_format($data->nominal_pengajuan, 0, ',', '.');
+        $detailUrl = url('/reimbursement-entertaiment/' . $data->id);
+        $approver = $user->id_approval ? User::find($user->id_approval) : null;
+
+        FonnteMessenger::send(
+            $user->phoneNumber,
+            "Hai *" . $user->name . "*,\n\nPengajuan reimbursement Anda dengan nomor *" . $data->no_reimbursement
+            . "* sebesar *Rp " . $amount . "* {$action}.\n\nSaat ini sedang menunggu Proses Verifikasi oleh Head Department.\n\nTerima kasih.\n\nKlik untuk melihat detail pengajuan : " . $detailUrl
+        );
+
+        if ($approver && !empty($approver->phoneNumber)) {
+            FonnteMessenger::send(
+                $approver->phoneNumber,
+                "Hai *" . $approver->name . "*,\n\nPengajuan reimbursement nama *" . $user->name . "* dengan nomor *" . $data->no_reimbursement
+                . "* sebesar *Rp " . $amount . "* {$action}.\n\nSaat ini sedang menunggu Proses *Verifikasi Anda*.\n\nTerima kasih.\n\nKlik untuk melihat detail pengajuan : " . $detailUrl
+            );
+        }
+    }
+
     public function store(Request $request)
     {
         // No standalone date-only block here -- a duplicate is only flagged
         // when tanggal + No Invoice + Nominal ALL match an existing claim
         // (business decision, Sep 2026), which is enforced per row by
         // guardAgainstDuplicateEntertainmentRowInvoice() below.
-        DB::beginTransaction();
-        if (isset($_POST['save'])) {
+        if ($request->has('save')) {
             $status = 0;
             $notif = 'Reimbursement Successfully Submitted';
         } else {
@@ -694,7 +765,10 @@ class EntertaimentReimbursementController extends Controller
             $notif = 'Reimbursement Successfully Saved as Draft';
         }
         
+        DB::beginTransaction();
         try {
+            EvidenceUploadGuard::assertComplete($request);
+
             $data = [
                 "id_user" => auth()->user()->id,
                 "no_reimbursement" => "PENDING",
@@ -703,7 +777,7 @@ class EntertaimentReimbursementController extends Controller
                 "mengetahui_op" => "-",
                 "mengetahui_finance" => "-",
                 "mengetahui_owner" => "-",
-                "nominal_pengajuan" => \App\Support\ExchangeRateParser::normalizeForStorage($request->total_pengajuan ?? 0),
+                "nominal_pengajuan" => 0, // saveEntertainmentRows() mengisi dari jumlah baris
                 "status" => $status,
                 "reimbursement_type" => 3,
                 "created_by" => auth()->user()->name,
@@ -723,95 +797,30 @@ class EntertaimentReimbursementController extends Controller
                 $data->id,
                 ['status' => $status]
             );
-            $id_reim  = DB::select( "SELECT max(id) AS id FROM reimbursement")['0']->id;
-
-            for ($i = 0; $i < count($request->empty_zone); $i++) {
-                $new = new ReimbursementEntertaiment();
-                $new->reimbursement_id = $id_reim;
-                $new->payment_type = str_replace(".", "", $request->payment_type[$i]);
-                $new->empty_zone = str_replace(".", "", $request->empty_zone[$i]);
-                $new->attendance = str_replace(".", "", $request->attendance[$i]);
-                $new->position = str_replace(".", "", $request->position[$i]);
-                $new->place = str_replace(".", "", $request->place[$i]);
-                $new->guest = str_replace(".", "", $request->guest[$i]);
-                $new->guest_position = str_replace(".", "", $request->guest_position[$i]);
-                $new->company = str_replace(".", "", $request->company[$i]);
-                $new->type = str_replace(".", "", $request->type[$i]);
-                $new->amount = \App\Support\ExchangeRateParser::normalizeForStorage($request->amount[$i] ?? 0);
-                $new->remark = $request->remark[$i];
-                $new->evidence = '';
-                $new->status = 1;
-                $new->save();
-
-                $attachmentResult = $this->syncEntertainmentAttachments($request, $i, (int) $id_reim, (int) $new->id);
-                $new->evidence = $attachmentResult['files'][0] ?? '';
-                $new->no_invoice = $attachmentResult['no_invoice'];
-                $new->save();
-            }
-
-            $syncedTotals = $this->syncEntertainmentParentTotals((int) $id_reim);
-            $data->nominal_pengajuan = $syncedTotals['nominal_pengajuan'];
-
-            $user = \App\User::where('id', $data->id_user)->first();
-            if ($status != 10) {
-                $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $user->name .
-                            "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                            $data->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($data->nominal_pengajuan, 0, ',', '.') .
-                            "* telah diterima.\n\nSaat ini sedang menunggu Proses Verifikasi oleh Head Department.\n\nTerima kasih.
-                            \n\nKlik untuk melihat detail pengajuan : " .
-                            url('/reimbursement-entertaiment/' . $data->id),
-                    ])->post();
-                
-                $approver = $user->id_approval ? User::find($user->id_approval) : null;
-                if ($approver && !empty($approver->phoneNumber)) {
-                    $curl = \Curl::to('https://api.fonnte.com/send')
-                        ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                        ->withData([
-                            'target' => FonnteMessenger::normalizePhone($approver->phoneNumber),
-                            'message' =>
-                                "Hai *" .
-                                $approver->name .
-                                "*,\n\nPengajuan reimbursement nama *".$user->name."* dengan nomor *" .
-                                $data->no_reimbursement .
-                                "* sebesar *Rp " .
-                                number_format($data->nominal_pengajuan, 0, ',', '.') .
-                                "* telah diterima.\n\nSaat ini sedang menunggu Proses *Verifikasi Anda*.\n\nTerima kasih.\n\nKlik untuk melihat detail pengajuan : " .
-                                url('/reimbursement-entertaiment/' . $data->id),
-                        ])->post();
-                }
-            }
+            $this->saveEntertainmentRows($request, $data);
 
             DB::commit();
-            // Back to the list, not back to the form: a finished submission
-            // should leave the editor (Sep 2026 request), and the list is
-            // where the success popup is shown.
-            return redirect('reimbursement-entertaiment')->with(['success' => $notif]);
-
-        } catch (\Illuminate\Validation\ValidationException $e) {
-            DB::rollback();
+        } catch (ValidationException $e) {
+            DB::rollBack();
             return redirect()->back()->withErrors($e->validator)->withInput();
-
-        } catch(\Exception $e) {
-            // return var_dump($e);
-            dd($e->getMessage() . " at line ". $e->getLine());
-            DB::rollback();
-            return redirect()->back()->withErrors(['Error '.$e->getMessage()]);
-
-        } catch(\Throwable $e) {
-            // return var_dump($e);
-            dd($e->getMessage() . " at line ". $e->getLine());
-
-            DB::rollback();
-            return redirect()->back()->withErrors(['Error '.$e->getMessage()]);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            Log::error('Entertainment reimbursement store failed', [
+                'message' => $e->getMessage(),
+                'line' => $e->getLine(),
+                'user_id' => auth()->id(),
+            ]);
+            return redirect()->back()->withInput()->withErrors(['Error '.$e->getMessage()]);
         }
+
+        if ($status != 10) {
+            $this->notifyEntertainmentSubmission($data);
+        }
+
+        // Back to the list, not back to the form: a finished submission
+        // should leave the editor (Sep 2026 request), and the list is
+        // where the success popup is shown.
+        return redirect('reimbursement-entertaiment')->with(['success' => $notif]);
     }
 
     /**
@@ -830,6 +839,10 @@ class EntertaimentReimbursementController extends Controller
 
         if (in_array($jabatan, ['superadmin', 'admin'], true) && in_array($status, [0, 1, 2, 9, 10, 11], true)) {
             return true;
+        }
+        // Pengaju yang juga verifikator tidak boleh memproses klaimnya sendiri di pipeline (sama seperti Driver).
+        if ($isSubmitter && in_array($status, [0, 1, 2, 11], true)) {
+            return false;
         }
         if ($jabatan === 'Direktur Operasional' && $status === 0) {
             return auth()->user()->isHeadDeptApproverForSubmitter((int) $data->id_user);
@@ -882,6 +895,7 @@ class EntertaimentReimbursementController extends Controller
         if (!$data) {
             abort(404, 'Data reimbursement entertainment tidak ditemukan.');
         }
+        abort_unless(ClaimAccess::canView(auth()->user(), $data), 403);
 
         $this->ensureEntertainmentTotalsSynced($data);
 
@@ -937,382 +951,108 @@ class EntertaimentReimbursementController extends Controller
      * @return \Illuminate\Http\Response
      */
     
-  	public function update(Request $request, $id)
+    public function update(Request $request, $id)
     {
-        DB::beginTransaction();
-        if (isset($_POST['save'])) {
-            $status = 0;
-            $notif = 'Reimbursement Successfully Submitted';
-        } else if (isset($_POST['save_draft'])) {
-            $status = 10; 
-            $notif = 'Reimbursement Successfully Saved as Draft';
-        } 
-        try {
-            $payload = [
-                "id_user" => auth()->user()->id,
-                // "no_reimbursement" => "UUDP-REIMBURSE-E-00".(Reimbursement::count()+1),
-                "date" => $request->date,
-                "reimbursement_department_id" => $request->reimbursement_department_id,
-                "mengetahui_op" => "-",
-                "mengetahui_finance" => "-",
-                "mengetahui_owner" => "-",
-                "nominal_pengajuan" => \App\Support\ExchangeRateParser::normalizeForStorage($request->total_pengajuan ?? 0),
-                "status" => $status,
-                "reimbursement_type" => 3,
-                "created_by" => auth()->user()->name,
-                "remark" => $request->remark_parent,
-            ];
-
-            $data = Reimbursement::find($id);
-    
-            $data->update($payload);
-            ActivityLogger::log(
-                'reimbursement-entertaiment',
-                $status == 10 ? 'draft' : 'update',
-                $status == 10 ? 'Reimbursement entertainment diperbaharui sebagai draft' : 'Reimbursement entertainment diperbaharui',
-                $data->no_reimbursement,
-                'reimbursement',
-                $data->id,
-                ['status' => $status]
-            );
-            
-            
-            DB::select("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = ?", [$id]);
-            
-            for ($i=0; $i < count($request->empty_zone); $i++) { 
-                $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
-                    ? (int) $request->id_detail[$i]
-                    : 0;
-                $legacyEvidence = '';
-                if ($oldDetailId > 0) {
-                    $rowEv = DB::select("SELECT evidence FROM reimbursement_entertaiments WHERE id='$oldDetailId'");
-                    $legacyEvidence = !empty($rowEv) ? ($rowEv[0]->evidence ?? '') : '';
-                }
-                
-                $new = new ReimbursementEntertaiment();
-                $new->reimbursement_id = $data->id;
-                $new->payment_type = str_replace(".", "", $request->payment_type[$i]);
-                $new->empty_zone = str_replace(".", "", $request->empty_zone[$i]);
-                $new->attendance = str_replace(".", "", $request->attendance[$i]);
-                $new->position = str_replace(".", "", $request->position[$i]);
-                $new->place = str_replace(".", "", $request->place[$i]);
-                $new->guest = str_replace(".", "", $request->guest[$i]);
-                $new->guest_position = str_replace(".", "", $request->guest_position[$i]);
-                $new->company = str_replace(".", "", $request->company[$i]);
-                $new->type = str_replace(".", "", $request->type[$i]);
-                $new->amount = \App\Support\ExchangeRateParser::normalizeForStorage($request->amount[$i] ?? 0);
-                $new->remark = str_replace(".", "", $request->remark[$i]);
-                $new->evidence = '';
-                $new->status = 1;
-                $new->save();
-
-                $attachmentResult = $this->syncEntertainmentAttachments(
-                    $request,
-                    $i,
-                    (int) $data->id,
-                    (int) $new->id,
-                    $oldDetailId,
-                    $legacyEvidence
-                );
-                $new->evidence = $attachmentResult['files'][0] ?? '';
-                $new->no_invoice = $attachmentResult['no_invoice'];
-                $new->save();
-                
-            }
-            
-            $delete = DB::select("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = ? AND status=0", [$id]);
-            
-            $this->syncEntertainmentParentTotals((int) $id);
-            
-            DB::commit();
-
-            if (isset($_POST['save'])) {
-
-                $data = Reimbursement::find($id);
-                $user = \App\User::where('id', $data->id_user)->first();
-                $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $user->name .
-                            "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                            $data->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($data->nominal_pengajuan, 0, ',', '.') .
-                            "* telah diajukan kembali.\n\nSaat ini sedang menunggu Proses Verifikasi oleh Head Department.\n\nTerima kasih.
-                            \n\nKlik untuk melihat detail pengajuan : " .
-                            url('/reimbursement-entertaiment/' . $data->id),
-                    ])->post();
-
-                $dirops = \App\User::where('jabatan', 'Direktur Operasional')->where(function ($query) use ($user) {
-                        $query->where('departmentId', $user->departmentId)->orWhere('departmentId', null);
-                        })->get();
-
-                $approver = $user->id_approval ? User::find($user->id_approval) : null;
-                if ($approver && !empty($approver->phoneNumber)) {
-                    $curl = \Curl::to('https://api.fonnte.com/send')
-                        ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                        ->withData([
-                            'target' => FonnteMessenger::normalizePhone($approver->phoneNumber),
-                            'message' =>
-                                "Hai *" .
-                                $approver->name .
-                                "*,\n\nPengajuan reimbursement nama *".$user->name."* dengan nomor *" .
-                                $data->no_reimbursement .
-                                "* sebesar *Rp " .
-                                number_format($data->nominal_pengajuan, 0, ',', '.') .
-                                "* telah diajukan kembali.\n\nSaat ini sedang menunggu Proses *Verifikasi Anda*.\n\nTerima kasih.\n\nKlik untuk melihat detail pengajuan : " .
-                                url('/reimbursement-entertaiment/' . $data->id),
-                        ])->post();
-                }
-            }
-            
-            // Back to the list, not back to the form: a finished submission
-            // should leave the editor (Sep 2026 request), and the list is
-            // where the success popup is shown.
-            return redirect('reimbursement-entertaiment')->with(['success' => $notif]);
-
-        } catch (\Illuminate\Validation\ValidationException $e) {
-            DB::rollback();
-            return redirect()->back()->withErrors($e->validator)->withInput();
-
-        } catch(\Exception $e) {
-            // return var_dump($e);
-            dd($e->getMessage() . " at line ". $e->getLine());
-            DB::rollback();
-            return redirect()->back()->withErrors(['Error '.$e->getMessage()]);
-
-        } catch(\Throwable $e) {
-            // return var_dump($e);
-            dd($e->getMessage() . " at line ". $e->getLine());
-
-            DB::rollback();
-            return redirect()->back()->withErrors(['Error '.$e->getMessage()]);
-        }
+        return $this->updateApproval($request, $id);
     }
 
     
     public function updateApproval(Request $request, $id)
     {
-        DB::beginTransaction();
-
-        $cek_iduser = DB::select("SELECT id_user FROM reimbursement WHERE id=?", [$id])['0']->id_user;
-
-        if(auth()->user()->id == $cek_iduser) {
-
-            if (isset($_POST['save'])) {
-            $status = 0;
-            $notif = 'Reimbursement Successfully Submitted';
-            } else if (isset($_POST['save_draft'])) {
-                $status = 10; 
-                $notif = 'Reimbursement Successfully Saved as Draft';
-            } 
-
-            try {
-                $payload = [
-                    "date" => $request->date,
-                    "reimbursement_department_id" => $request->reimbursement_department_id,
-                    "nominal_pengajuan" => \App\Support\ExchangeRateParser::normalizeForStorage($request->total_pengajuan ?? 0),
-                    "remark" => $request->remark_parent,
-                    "status" => $status,
-                ];
-
-                $data = Reimbursement::find($id);
-        
-                $data->update($payload);
-                ActivityLogger::log(
-                    'reimbursement-entertaiment',
-                    $status == 10 ? 'draft' : 'update',
-                    $status == 10 ? 'Reimbursement entertainment diperbaharui sebagai draft' : 'Reimbursement entertainment diperbaharui',
-                    $data->no_reimbursement,
-                    'reimbursement',
-                    $data->id,
-                    ['status' => $status]
-                );
-                
-                
-                DB::select("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = ?", [$id]);
-                
-                for ($i=0; $i < count($request->empty_zone); $i++) { 
-                    $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
-                        ? (int) $request->id_detail[$i]
-                        : 0;
-                    $legacyEvidence = '';
-                    if ($oldDetailId > 0) {
-                        $rowEv = DB::select("SELECT evidence FROM reimbursement_entertaiments WHERE id='$oldDetailId'");
-                        $legacyEvidence = !empty($rowEv) ? ($rowEv[0]->evidence ?? '') : '';
-                    }
-                    
-                    $new = new ReimbursementEntertaiment();
-                    $new->reimbursement_id = $data->id;
-                    $new->payment_type = str_replace(".", "", $request->payment_type[$i]);
-                    $new->empty_zone = str_replace(".", "", $request->empty_zone[$i]);
-                    $new->attendance = str_replace(".", "", $request->attendance[$i]);
-                    $new->position = str_replace(".", "", $request->position[$i]);
-                    $new->place = str_replace(".", "", $request->place[$i]);
-                    $new->guest = str_replace(".", "", $request->guest[$i]);
-                    $new->guest_position = str_replace(".", "", $request->guest_position[$i]);
-                    $new->company = str_replace(".", "", $request->company[$i]);
-                    $new->type = str_replace(".", "", $request->type[$i]);
-                    $new->amount = \App\Support\ExchangeRateParser::normalizeForStorage($request->amount[$i] ?? 0);
-                    $new->remark = str_replace(".", "", $request->remark[$i]);
-                    $new->evidence = '';
-                    $new->status = 1;
-                    $new->save();
-
-                    $attachmentResult = $this->syncEntertainmentAttachments(
-                        $request,
-                        $i,
-                        (int) $data->id,
-                        (int) $new->id,
-                        $oldDetailId,
-                        $legacyEvidence
-                    );
-                    $new->evidence = $attachmentResult['files'][0] ?? '';
-                    $new->no_invoice = $attachmentResult['no_invoice'];
-                    $new->save();
-                    
-                }
-                
-                $delete = DB::select("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = ? AND status=0", [$id]);
-                
-                $this->syncEntertainmentParentTotals((int) $id);
-                
-                DB::commit();
-
-                // Same as update(): finish on the list, not back inside the edit
-                // modal. This path serves the ordinary edit form for every
-                // non-'karyawan' user (see detail.blade.php's form action), which
-                // is why back() left them sitting on the edit page.
-                return redirect('reimbursement-entertaiment')->with(['success' => $notif]);
-
-            } catch (\Illuminate\Validation\ValidationException $e) {
-                DB::rollback();
-                return redirect()->back()->withErrors($e->validator)->withInput();
-
-            } catch(\Exception $e) {
-                // return var_dump($e);
-                dd($e->getMessage() . " at line ". $e->getLine());
-                DB::rollback();
-                return redirect()->back()->withErrors(['Error '.$e->getMessage()]);
-
-            } catch(\Throwable $e) {
-                // return var_dump($e);
-                dd($e->getMessage() . " at line ". $e->getLine());
-
-                DB::rollback();
-                return redirect()->back()->withErrors(['Error '.$e->getMessage()]);
-            }
-
-        } else {
-
-            try {
-                $payload = [
-                    "date" => $request->date,
-                    "reimbursement_department_id" => $request->reimbursement_department_id,
-                    "nominal_pengajuan" => \App\Support\ExchangeRateParser::normalizeForStorage($request->total_pengajuan ?? 0),
-                    "remark" => $request->remark_parent
-                ];
-
-                $data = Reimbursement::find($id);
-        
-                $data->update($payload);
-                ActivityLogger::log(
-                    'reimbursement-entertaiment',
-                    'update',
-                    'Reimbursement entertainment diperbaharui oleh approver',
-                    $data->no_reimbursement,
-                    'reimbursement',
-                    $data->id,
-                    ['status' => $data->status]
-                );
-                
-                
-                DB::select("UPDATE reimbursement_entertaiments SET status=0  WHERE reimbursement_id = ?", [$id]);
-                
-                for ($i=0; $i < count($request->empty_zone); $i++) { 
-                    $oldDetailId = isset($request->id_detail[$i]) && ctype_digit((string) $request->id_detail[$i])
-                        ? (int) $request->id_detail[$i]
-                        : 0;
-                    $legacyEvidence = '';
-                    if ($oldDetailId > 0) {
-                        $rowEv = DB::select("SELECT evidence FROM reimbursement_entertaiments WHERE id='$oldDetailId'");
-                        $legacyEvidence = !empty($rowEv) ? ($rowEv[0]->evidence ?? '') : '';
-                    }
-                    
-                    $new = new ReimbursementEntertaiment();
-                    $new->reimbursement_id = $data->id;
-                    $new->payment_type = str_replace(".", "", $request->payment_type[$i]);
-                    $new->empty_zone = str_replace(".", "", $request->empty_zone[$i]);
-                    $new->attendance = str_replace(".", "", $request->attendance[$i]);
-                    $new->position = str_replace(".", "", $request->position[$i]);
-                    $new->place = str_replace(".", "", $request->place[$i]);
-                    $new->guest = str_replace(".", "", $request->guest[$i]);
-                    $new->guest_position = str_replace(".", "", $request->guest_position[$i]);
-                    $new->company = str_replace(".", "", $request->company[$i]);
-                    $new->type = str_replace(".", "", $request->type[$i]);
-                    $new->amount = \App\Support\ExchangeRateParser::normalizeForStorage($request->amount[$i] ?? 0);
-                    $new->remark = str_replace(".", "", $request->remark[$i]);
-                    $new->evidence = '';
-                    $new->status = 1;
-                    $new->save();
-
-                    $attachmentResult = $this->syncEntertainmentAttachments(
-                        $request,
-                        $i,
-                        (int) $data->id,
-                        (int) $new->id,
-                        $oldDetailId,
-                        $legacyEvidence
-                    );
-                    $new->evidence = $attachmentResult['files'][0] ?? '';
-                    $new->no_invoice = $attachmentResult['no_invoice'];
-                    $new->save();
-                    
-                }
-                
-                $delete = DB::select("DELETE FROM reimbursement_entertaiments WHERE reimbursement_id = ? AND status=0", [$id]);
-                
-                $this->syncEntertainmentParentTotals((int) $id);
-                
-                DB::commit();
-
-                // Submit = teruskan ke alur approve (set status + WA); Draft = hanya simpan perubahan (sama seperti driver).
-                if ($request->has('save') && !$request->has('save_draft')) {
-                    return app(ReimbursementController::class)->approve($request, $id);
-                }
-
-                // Draft branch: finish on the list like every other save. (The
-                // Submit branch above hands off to approve(), which is shared
-                // with Driver/Travel and keeps its own redirect.)
-                return redirect('reimbursement-entertaiment')
-                  ->with(['success' => 'Reimbursement Successfully Updated']);
-                } catch (\Illuminate\Validation\ValidationException $e) {
-                      DB::rollback();
-                      return redirect()->back()->withErrors($e->validator)->withInput();
-
-                } catch (\Exception $e) {
-                      // return var_dump($e);
-                      dd($e->getMessage() . " at line " . $e->getLine());
-                      DB::rollback();
-                      return redirect()
-                          ->back()
-                          ->withErrors(['Error ' . $e->getMessage()]);
-                } catch (\Throwable $e) {
-                      // return var_dump($e);
-                      dd($e->getMessage() . " at line " . $e->getLine());
-
-                      DB::rollback();
-                      return redirect()
-                          ->back()
-                          ->withErrors(['Error ' . $e->getMessage()]);
-                }
-
+        $data = $this->findEntertainmentReimbursement((string) $id);
+        if (!$this->entertainmentInquiryEditAuthorized($data)) {
+            return redirect('reimbursement-entertaiment')
+                ->withErrors(['Pengajuan ini tidak dapat diedit pada status saat ini.']);
         }
 
-        
+        // id_user/created_by tetap milik pengaju; approver yang mengedit tidak mengambil alih klaim.
+        $isOwner = (int) auth()->id() === (int) $data->id_user;
+        $isSubmit = $request->has('save') && !$request->has('save_draft');
+        if ($isOwner && !$isSubmit && !$request->has('save_draft')) {
+            return redirect()->back()->withErrors(['Tindakan tidak dikenali. Gunakan tombol Submit atau Draft.']);
+        }
+
+        DB::beginTransaction();
+        try {
+            if (ApprovalStep::isStale($request, $data)) {
+                throw ValidationException::withMessages(['status' => [ApprovalStep::STALE_MESSAGE]]);
+            }
+            ApprovalStep::lockUnchanged($data);
+            EvidenceUploadGuard::assertComplete($request);
+
+            $payload = [
+                "date" => $request->date,
+                "reimbursement_department_id" => $request->reimbursement_department_id,
+                "remark" => $request->remark_parent,
+            ];
+
+            if ($isOwner) {
+                // Pengajuan ulang mulai dari awal: tanda tangan putaran lama tidak berlaku lagi.
+                $payload += ['status' => $isSubmit ? 0 : 10] + ApprovalRollback::columnsToReset(0);
+                if ($isSubmit) {
+                    $payload += ['reject_reason' => null, 'reject_by' => null];
+                }
+            }
+
+            $data->update($payload);
+
+            $isDraft = $isOwner && !$isSubmit;
+            $description = 'Reimbursement entertainment diperbaharui';
+            if ($isDraft) {
+                $description .= ' sebagai draft';
+            } elseif (!$isOwner) {
+                $description .= ' oleh approver';
+            }
+            ActivityLogger::log(
+                'reimbursement-entertaiment',
+                $isDraft ? 'draft' : 'update',
+                $description,
+                $data->no_reimbursement,
+                'reimbursement',
+                $data->id,
+                ['status' => $data->status]
+            );
+
+            $this->saveEntertainmentRows($request, $data);
+
+            DB::commit();
+        } catch (ValidationException $e) {
+            DB::rollBack();
+            return redirect()->back()->withErrors($e->validator)->withInput();
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            Log::error('Entertainment reimbursement update failed', [
+                'reimbursement_id' => $data->id,
+                'message' => $e->getMessage(),
+                'line' => $e->getLine(),
+                'user_id' => auth()->id(),
+            ]);
+            return redirect()->back()->withErrors(['Error '.$e->getMessage()]);
+        }
+
+        if (!$isOwner) {
+            // Submit = teruskan ke alur approve (set status + WA); Draft = hanya simpan perubahan (sama seperti driver).
+            if ($isSubmit) {
+                return app(ReimbursementController::class)->approve($request, $data->id);
+            }
+
+            // Draft branch: finish on the list like every other save. (The
+            // Submit branch above hands off to approve(), which is shared
+            // with Driver/Travel and keeps its own redirect.)
+            return redirect('reimbursement-entertaiment')
+                ->with(['success' => 'Reimbursement Successfully Updated']);
+        }
+
+        if ($isSubmit) {
+            $this->notifyEntertainmentSubmission($data, true);
+        }
+
+        // Back to the list, not back to the form: a finished submission
+        // should leave the editor (Sep 2026 request), and the list is
+        // where the success popup is shown.
+        return redirect('reimbursement-entertaiment')->with([
+            'success' => $isSubmit ? 'Reimbursement Successfully Submitted' : 'Reimbursement Successfully Saved as Draft',
+        ]);
     }
 
     public function destroy($id)
@@ -1425,7 +1165,14 @@ class EntertaimentReimbursementController extends Controller
 
         if ($request->filled('selected')) {
 
-            $selected = explode(',', $request->selected);
+            // Baris yang dicentang sudah pasti; rentang tanggal filter tidak menyaring lagi.
+            $selected = Reimbursement::whereIn('id', array_map('intval', explode(',', $request->selected)))
+                ->get()
+                ->filter(function ($claim) {
+                    return ClaimAccess::canView(auth()->user(), $claim);
+                })
+                ->pluck('id')
+                ->all();
 
             $data = Reimbursement::selectRaw($selectRaw)
                 ->join('users', 'users.id', '=', 'reimbursement.id_user')
@@ -1437,18 +1184,6 @@ class EntertaimentReimbursementController extends Controller
                 ->where('reimbursement_type', 3);
             $total_cash = Reimbursement::selectRaw('SUM(total_cash) as total')->whereIn('reimbursement.id', $selected)
                 ->where('reimbursement_type', 3);
-
-            if ($start !== null) {
-                $data = $data->whereDate('reimbursement.created_at', '>=', $start);
-                $bdc = $bdc->whereDate('reimbursement.created_at', '>=', $start);
-                $total_cash = $total_cash->whereDate('reimbursement.created_at', '>=', $start);
-            }
-
-            if ($end !== null) {
-                $data = $data->whereDate('reimbursement.created_at', '<=', $end);
-                $bdc = $bdc->whereDate('reimbursement.created_at', '<=', $end);
-                $total_cash = $total_cash->whereDate('reimbursement.created_at', '<=', $end);
-            }
 
             if ($status !== null && $status !== 'ALL') {
                 $data = $data->where('reimbursement.status', $status);
@@ -1470,6 +1205,11 @@ class EntertaimentReimbursementController extends Controller
                 ->leftJoin('departemen', 'departemen.id', '=', 'reimbursement.reimbursement_department_id')
                 ->where('reimbursement.reimbursement_type', 3);
 
+            // Karyawan hanya boleh mencetak klaimnya sendiri.
+            if (JabatanClassifier::isEmployeeLike(auth()->user()->jabatan)) {
+                $driver = (string) auth()->id();
+            }
+
             $id_user = $driver ?? auth()->user()->id;
             $head_dept_row = DB::table('users')->where('id', $id_user)->value('nama_approval');
             $head_dept = $head_dept_row ?? '-';
@@ -1478,15 +1218,15 @@ class EntertaimentReimbursementController extends Controller
             $total_cash = Reimbursement::selectRaw('SUM(total_cash) as total')->where('reimbursement_type', 3);
 
             if ($start !== null) {
-                $data = $data->whereDate('reimbursement.created_at', '>=', $start);
-                $bdc = $bdc->whereDate('reimbursement.created_at', '>=', $start);
-                $total_cash = $total_cash->whereDate('reimbursement.created_at', '>=', $start);
+                $data = $data->whereDate('reimbursement.date', '>=', $start);
+                $bdc = $bdc->whereDate('reimbursement.date', '>=', $start);
+                $total_cash = $total_cash->whereDate('reimbursement.date', '>=', $start);
             }
 
             if ($end !== null) {
-                $data = $data->whereDate('reimbursement.created_at', '<=', $end);
-                $bdc = $bdc->whereDate('reimbursement.created_at', '<=', $end);
-                $total_cash = $total_cash->whereDate('reimbursement.created_at', '<=', $end);
+                $data = $data->whereDate('reimbursement.date', '<=', $end);
+                $bdc = $bdc->whereDate('reimbursement.date', '<=', $end);
+                $total_cash = $total_cash->whereDate('reimbursement.date', '<=', $end);
             }
 
             if ($status !== null && $status !== 'ALL') {
@@ -1517,7 +1257,7 @@ class EntertaimentReimbursementController extends Controller
         }
 
         if ($data->count() == 0) {
-            echo "Data not found. Please make sure the <strong>search button has been clicked first</strong>.";
+            return "Data not found. Please make sure the <strong>search button has been clicked first</strong>.";
         } else {
             return view('print.entertainment-reimbursement', compact('data', 'detail', 'bdc', 'total_cash', 'head_dept'));
         }
@@ -1540,7 +1280,8 @@ class EntertaimentReimbursementController extends Controller
       	$user = auth()->user();
         $jab = $user->jabatan;
 
-        $rows = Reimbursement::whereIn('id', $idsArray)->get();
+        $rows = Reimbursement::whereIn('id', $idsArray)->where('reimbursement_type', 3)->get();
+        $idsArray = $rows->pluck('id')->all();
         if ($rows->isEmpty()) {
             return response()->json(['message' => 'Tidak ada data'], 422);
         }
@@ -1553,7 +1294,7 @@ class EntertaimentReimbursementController extends Controller
         $isSuperadmin = in_array($jab, ['superadmin', 'admin'], true);
 
         $canBulk = ($bulkStatus === 0 && ($jab === 'Direktur Operasional' || $isSuperadmin))
-            || ($bulkStatus === 1 && ($jab === 'Finance' || $jab === 'HR GA' || $jab === 'Finance Supervisor' || $isSuperadmin))
+            || ($bulkStatus === 1 && ($jab === 'Finance' || $jab === 'HR GA' || $isSuperadmin))
             || ($bulkStatus === 2 && ($jab === 'Owner' || $jab === 'Finance Supervisor' || $isSuperadmin))
             || ($bulkStatus === 11 && ($jab === 'Finance Manager' || $jab === 'Owner' || $isSuperadmin));
         if (!$canBulk) {
@@ -1585,7 +1326,7 @@ class EntertaimentReimbursementController extends Controller
       	if ($bulkStatus === 0 && ($jab === 'Direktur Operasional' || $isSuperadmin)) {
             $status = 1;
             Reimbursement::whereIn('id', $idsArray)->where('status', 0)->update(['status' => $status, 'mengetahui_op' => $user->name]);
-        } else if ($bulkStatus === 1 && ($jab === 'Finance' || $jab === 'HR GA' || $jab === 'Finance Supervisor' || $isSuperadmin)) {
+        } else if ($bulkStatus === 1 && ($jab === 'Finance' || $jab === 'HR GA' || $isSuperadmin)) {
             $status = 2;
             Reimbursement::whereIn('id', $idsArray)->where('status', 1)->update(['status' => $status, 'mengetahui_finance' => $user->name]);
         } else if ($bulkStatus === 2 && $jab === 'Finance Supervisor') {
@@ -1622,174 +1363,134 @@ class EntertaimentReimbursementController extends Controller
 
             if ($user && $user->phoneNumber) {
                 if ($bulkStatus === 0 && ($jab === 'Direktur Operasional' || $isSuperadmin)) {
-                    $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $row->created_by .
-                            "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                            $row->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($row->nominal_pengajuan, 0, ',', '.') .
-                            "* telah diterima oleh *" .
-                            auth()->user()->name  .
-                            " (Head Department)* .\n\nSaat ini sedang menunggu Proses Verifikasi oleh HR GA.\n\nTerima kasih.
+                    FonnteMessenger::send($user->phoneNumber,
+                        "Hai *" .
+                        $row->created_by .
+                        "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
+                        $row->no_reimbursement .
+                        "* sebesar *Rp " .
+                        number_format($row->nominal_pengajuan, 0, ',', '.') .
+                        "* telah diterima oleh *" .
+                        auth()->user()->name  .
+                        " (Head Department)* .\n\nSaat ini sedang menunggu Proses Verifikasi oleh HR GA.\n\nTerima kasih.
                                \n\nKlik untuk melihat detail pengajuan : " .
-                            url('/reimbursement-entertaiment/' . $row->id),
-                    ])
-                    ->post();
+                        url('/reimbursement-entertaiment/' . $row->id)
+                    );
 
                     $hr_ga = DB::select("SELECT * FROM users WHERE jabatan='Finance'");
 
                     foreach($hr_ga as $hr) {
 
-                        $curl = \Curl::to('https://api.fonnte.com/send')
-                            ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                            ->withData([
-                                'target' => FonnteMessenger::normalizePhone($hr->phoneNumber),
-                                'message' =>
-                                    "Hai *" .
-                                    $hr->name .
-                                    "*,\n\nPengajuan reimbursement nama *".$row->created_by."* dengan nomor *" .
-                                    $row->no_reimbursement .
-                                    "* sebesar *Rp " .
-                                    number_format($row->nominal_pengajuan, 0, ',', '.') .
-                                    "* telah diterima oleh Head Department.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.\n\nTerima kasih.
-                                     \n\nKlik untuk melihat detail pengajuan : " .
-                                    url('/reimbursement-entertaiment/' . $row->id),
-                            ])
-                            ->post();
-                    }
-                } 
-
-                if ($bulkStatus === 1 && ($jab === 'Finance' || $jab === 'HR GA' || $jab === 'Finance Supervisor' || $isSuperadmin)) {
-                    $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                        'message' =>
+                        FonnteMessenger::send($hr->phoneNumber,
                             "Hai *" .
-                            $row->created_by .
-                            "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
+                            $hr->name .
+                            "*,\n\nPengajuan reimbursement nama *".$row->created_by."* dengan nomor *" .
                             $row->no_reimbursement .
                             "* sebesar *Rp " .
                             number_format($row->nominal_pengajuan, 0, ',', '.') .
-                            "* telah diterima oleh *" .
-                            auth()->user()->name .
-                            " (HR GA)* .\n\nSaat ini sedang menunggu Proses Verifikasi oleh Finance Supervisor.\n\nTerima kasih.
+                            "* telah diterima oleh Head Department.\n\nSaat ini sedang menunggu Proses Verifikasi Anda.\n\nTerima kasih.
+                                     \n\nKlik untuk melihat detail pengajuan : " .
+                            url('/reimbursement-entertaiment/' . $row->id)
+                        );
+                    }
+                } 
+
+                if ($bulkStatus === 1 && ($jab === 'Finance' || $jab === 'HR GA' || $isSuperadmin)) {
+                    FonnteMessenger::send($user->phoneNumber,
+                        "Hai *" .
+                        $row->created_by .
+                        "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
+                        $row->no_reimbursement .
+                        "* sebesar *Rp " .
+                        number_format($row->nominal_pengajuan, 0, ',', '.') .
+                        "* telah diterima oleh *" .
+                        auth()->user()->name .
+                        " (HR GA)* .\n\nSaat ini sedang menunggu Proses Verifikasi oleh Finance Supervisor.\n\nTerima kasih.
                                \n\nKlik untuk melihat detail pengajuan : " .
-                            url('/reimbursement-entertaiment/' . $row->id),
-                    ])
-                    ->post();
+                        url('/reimbursement-entertaiment/' . $row->id)
+                    );
 
                     $finance = DB::select("SELECT * FROM users WHERE jabatan='Finance Supervisor'");
 
                     foreach($finance as $fn) {
 
-                        $curl = \Curl::to('https://api.fonnte.com/send')
-                            ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                            ->withData([
-                                'target' => FonnteMessenger::normalizePhone($fn->phoneNumber),
-                                'message' =>
-                                    "Hai *" .
-                                    $fn->name .
-                                    "*,\n\nPengajuan reimbursement nama *".$row->created_by."* dengan nomor *" .
-                                    $row->no_reimbursement .
-                                    "* sebesar *Rp " .
-                                    number_format($row->nominal_pengajuan, 0, ',', '.') .
-                                    "* telah diterima oleh HR GA.\n\nSaat ini sedang menunggu Proses Verifikasi Anda (Finance Supervisor).\n\nTerima kasih.
+                        FonnteMessenger::send($fn->phoneNumber,
+                            "Hai *" .
+                            $fn->name .
+                            "*,\n\nPengajuan reimbursement nama *".$row->created_by."* dengan nomor *" .
+                            $row->no_reimbursement .
+                            "* sebesar *Rp " .
+                            number_format($row->nominal_pengajuan, 0, ',', '.') .
+                            "* telah diterima oleh HR GA.\n\nSaat ini sedang menunggu Proses Verifikasi Anda (Finance Supervisor).\n\nTerima kasih.
                                      \n\nKlik untuk melihat detail pengajuan : " .
-                                    url('/reimbursement-entertaiment/' . $row->id),
-                            ])
-                            ->post();
+                            url('/reimbursement-entertaiment/' . $row->id)
+                        );
 
                     }
                 } 
 
                 if ($bulkStatus === 2 && $jab === 'Finance Supervisor') {
-                    $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $row->created_by .
-                            "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                            $row->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($row->nominal_pengajuan, 0, ',', '.') .
-                            "* telah disetujui Finance Supervisor.\n\nMenunggu verifikasi Finance Manager untuk proses settlement.\n\nTerima kasih.
+                    FonnteMessenger::send($user->phoneNumber,
+                        "Hai *" .
+                        $row->created_by .
+                        "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
+                        $row->no_reimbursement .
+                        "* sebesar *Rp " .
+                        number_format($row->nominal_pengajuan, 0, ',', '.') .
+                        "* telah disetujui Finance Supervisor.\n\nMenunggu verifikasi Finance Manager untuk proses settlement.\n\nTerima kasih.
                     \n\nKlik untuk melihat detail pengajuan : " .
-                            url('/reimbursement-entertaiment/' . $row->id),
-                    ])
-                    ->post();
+                        url('/reimbursement-entertaiment/' . $row->id)
+                    );
 
                     $fmUsers = User::financeManagerNotificationRecipients();
                     foreach ($fmUsers as $fn) {
                         if (empty($fn->phoneNumber)) {
                             continue;
                         }
-                        $curl = \Curl::to('https://api.fonnte.com/send')
-                            ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                            ->withData([
-                                'target' => FonnteMessenger::normalizePhone($fn->phoneNumber),
-                                'message' =>
-                                    "Hai *" .
-                                    $fn->name .
-                                    "*,\n\nPengajuan reimbursement nama *".$row->created_by."* dengan nomor *" .
-                                    $row->no_reimbursement .
-                                    "* sebesar *Rp " .
-                                    number_format($row->nominal_pengajuan, 0, ',', '.') .
-                                    "* telah disetujui Finance Supervisor.\n\nMenunggu verifikasi Anda.\n\nTerima kasih.
+                        FonnteMessenger::send($fn->phoneNumber,
+                            "Hai *" .
+                            $fn->name .
+                            "*,\n\nPengajuan reimbursement nama *".$row->created_by."* dengan nomor *" .
+                            $row->no_reimbursement .
+                            "* sebesar *Rp " .
+                            number_format($row->nominal_pengajuan, 0, ',', '.') .
+                            "* telah disetujui Finance Supervisor.\n\nMenunggu verifikasi Anda.\n\nTerima kasih.
                                      \n\nKlik untuk melihat detail pengajuan : " .
-                                    url('/reimbursement-entertaiment/' . $row->id),
-                            ])
-                            ->post();
+                            url('/reimbursement-entertaiment/' . $row->id)
+                        );
                     }
                 }
 
                 if (($bulkStatus === 2 && ($jab === 'Owner' || $isSuperadmin)) || ($bulkStatus === 11 && ($jab === 'Finance Manager' || $jab === 'Owner' || $isSuperadmin))) {
-                    $curl = \Curl::to('https://api.fonnte.com/send')
-                    ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                    ->withData([
-                        'target' => FonnteMessenger::normalizePhone($user->phoneNumber),
-                        'message' =>
-                            "Hai *" .
-                            $row->created_by .
-                            "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
-                            $row->no_reimbursement .
-                            "* sebesar *Rp " .
-                            number_format($row->nominal_pengajuan, 0, ',', '.') .
-                            "* telah disetujui oleh *" .
-                            auth()->user()->name .
-                            " (Finance)*.\n\nSaat ini sedang menunggu Proses Pencairan oleh Finance.\n\nTerima kasih.
+                    FonnteMessenger::send($user->phoneNumber,
+                        "Hai *" .
+                        $row->created_by .
+                        "*,\n\nPengajuan reimbursement Anda dengan nomor *" .
+                        $row->no_reimbursement .
+                        "* sebesar *Rp " .
+                        number_format($row->nominal_pengajuan, 0, ',', '.') .
+                        "* telah disetujui oleh *" .
+                        auth()->user()->name .
+                        " (Finance)*.\n\nSaat ini sedang menunggu Proses Pencairan oleh Finance.\n\nTerima kasih.
                     \n\nKlik untuk melihat detail pengajuan : " .
-                            url('/reimbursement-entertaiment/' . $row->id),
-                    ])
-                    ->post();
+                        url('/reimbursement-entertaiment/' . $row->id)
+                    );
 
                     $finance = DB::select("SELECT * FROM users WHERE jabatan='Owner'");
 
                     foreach($finance as $fn) {
 
-                        $curl = \Curl::to('https://api.fonnte.com/send')
-                            ->withHeaders(['Authorization: ' . config('services.fonnte.token')])
-                            ->withData([
-                                'target' => FonnteMessenger::normalizePhone($fn->phoneNumber),
-                                'message' =>
-                                    "Hai *" .
-                                    $fn->name .
-                                    "*,\n\nPengajuan reimbursement nama *".$row->created_by."* dengan nomor *" .
-                                    $row->no_reimbursement .
-                                    "* sebesar *Rp " .
-                                    number_format($row->nominal_pengajuan, 0, ',', '.') .
-                                    "* telah disetujui oleh Finance.\n\nSilahkan lakukan proses Pencairan.\n\nTerima kasih.
+                        FonnteMessenger::send($fn->phoneNumber,
+                            "Hai *" .
+                            $fn->name .
+                            "*,\n\nPengajuan reimbursement nama *".$row->created_by."* dengan nomor *" .
+                            $row->no_reimbursement .
+                            "* sebesar *Rp " .
+                            number_format($row->nominal_pengajuan, 0, ',', '.') .
+                            "* telah disetujui oleh Finance.\n\nSilahkan lakukan proses Pencairan.\n\nTerima kasih.
                                      \n\nKlik untuk melihat detail pengajuan : " .
-                                    url('/reimbursement-entertaiment/' . $row->id),
-                            ])
-                            ->post();
+                            url('/reimbursement-entertaiment/' . $row->id)
+                        );
 
                     }
                 } 

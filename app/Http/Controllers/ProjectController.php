@@ -5,21 +5,22 @@ namespace App\Http\Controllers;
 use App\Master_project;
 use App\Master_kelompok_kegiatan;
 use App\Budgetproject;
-use App\Api;
 use App\Services\Accurate\AccurateApiTokenClient;
+use App\Services\Accurate\AccurateRequest;
 use Illuminate\Http\Request;
 use Validator;
 use DataTables;
 use Auth;
 use DB;
 use Hash;
+use Illuminate\Support\Facades\Log;
 
 class ProjectController extends Controller
 {
 
     public function __construct()
     {
-        $this->middleware('auth');
+        $this->middleware(['auth', 'admin']);
     }
     
     public function index()
@@ -31,31 +32,31 @@ class ProjectController extends Controller
         return view('master_project.index',['project'=>$project]);
     }
 
+    /** Data project yang dikirim ke Accurate. */
+    private function accuratePayload(Request $request): array
+    {
+        return [
+            'no' => $request->no_project,
+            'name' => $request->nama,
+            'description' => $request->keterangan,
+        ];
+    }
+
+    private function accurateFailed(\Throwable $e)
+    {
+        Log::error('Sinkron project ke Accurate gagal', ['error' => $e->getMessage()]);
+
+        return response()->json(['errors' => [$e->getMessage()]]);
+    }
+
     public function store(Request $request)
     {
-    	$token = Api::where('id', 1)->get()->pluck('token');
-		$session = Api::where('id', 1)->get()->pluck('session');
-		$url = 'https://zeus.accurate.id/accurate/api/project/save.do';
-		// $data = array("no" => "Miaw 1","description" => "Miaw 2","name"=>"Miaw 3");
-        $data = array(
-            'no'        =>   $request->no_project,
-            'name'        =>   $request->nama,
-            'description'        =>   $request->keterangan
-        );
-		// $postdata = json_encode($data);
-		$ch = curl_init($url);
-		curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
-		curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, 0);
-		curl_setopt($ch, CURLOPT_POST, 1);
-		curl_setopt($ch, CURLOPT_POSTFIELDS, $data);
-		curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
-		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, 1);
-		curl_setopt($ch, CURLOPT_HTTPHEADER, array(
-			'Accept: application/json',
-			'header' => "Authorization: Bearer ".$token['0'],
-			'X-Session-ID: '.$session['0']));
-		$result = curl_exec($ch);
-		curl_close($ch);
+        try {
+            AccurateRequest::send('POST', '/accurate/api/project/save.do', $this->accuratePayload($request));
+        } catch (\Throwable $e) {
+            return $this->accurateFailed($e);
+        }
+
 		return response()->json(['success' => 'Data is successfully saved']);
     }
 
@@ -69,92 +70,45 @@ class ProjectController extends Controller
     }
 
     public function update(Request $request)
-    {   
+    {
+        $suffix = $request->cekpost == 'edit' ? '_edit' : '';
+        $budgets = [];
+        foreach ((array) $request->input('id_kelompok' . $suffix) as $i => $idKelompok) {
+            if ($idKelompok === null || $idKelompok === '') {
+                continue;
+            }
+            $budgets[] = [
+                'id_proyek' => $request->idmain,
+                'id_kelompok' => $idKelompok,
+                'id_daftar' => $request->input('id_daftar' . $suffix)[$i] ?? null,
+                'limit' => preg_replace("/[^0-9]/", "", $request->input('limit' . $suffix)[$i] ?? ''),
+            ];
+        }
 
-    	$token = Api::where('id', 1)->get()->pluck('token');
-		$session = Api::where('id', 1)->get()->pluck('session');
-		$url = 'https://zeus.accurate.id/accurate/api/project/save.do?id='.$request->hidden_id;
-        $data = array(
-            'no'        =>   $request->no_project,
-            'name'        =>   $request->nama,
-            'description'        =>   $request->keterangan,
-        );
-		// $postdata = json_encode($data);
-		$ch = curl_init($url);
-		curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
-		curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, 0);
-		curl_setopt($ch, CURLOPT_POST, 1);
-		curl_setopt($ch, CURLOPT_POSTFIELDS, $data);
-		curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
-		curl_setopt($ch, CURLOPT_FOLLOWLOCATION, 1);
-		curl_setopt($ch, CURLOPT_HTTPHEADER, array(
-			'Accept: application/json',
-			'header' => "Authorization: Bearer ".$token['0'],
-			'X-Session-ID: '.$session['0']));
-		$result = curl_exec($ch);
-		curl_close($ch);
-		//INSERT ATAU UPDATE KE TABLE BADGETPROJECT
-		if ($request->cekpost=='add') {
-			$count = count($request->id_kelompok);
-	        for ($i=0; $i < $count; $i++) {
-	          $budget = new Budgetproject;
-	          $budget->id_proyek = $request->idmain;
-	          $budget->id_kelompok = $request->id_kelompok[$i];
-	          $budget->id_daftar = $request->id_daftar[$i];
-	          $budget->limit = preg_replace("/[^0-9]/", "", $request->limit[$i]);
-			  $budget->save();
-			  Budgetproject::whereNull('id_kelompok')->delete();
-	        }
-		} else if ($request->cekpost=='edit') {
+        try {
+            // Budget lokal dan Accurate berhasil bersama atau batal bersama.
+            DB::transaction(function () use ($request, $budgets) {
+                if ($request->cekpost == 'edit') {
+                    Budgetproject::where('id_proyek', $request->idmain)->delete();
+                }
+                if (in_array($request->cekpost, ['add', 'edit'], true)) {
+                    foreach ($budgets as $row) {
+                        $budget = new Budgetproject;
+                        foreach ($row as $kolom => $nilai) {
+                            $budget->$kolom = $nilai;
+                        }
+                        $budget->save();
+                    }
+                }
 
-			$count1 = count($request->id_kelompok_edit);
-			
-			DB::table('budgetproject')->where('id_proyek', $request->idmain)->delete();
-			
-	        for ($j=0; $j < $count1; $j++) {
-	          $budget_edit = new Budgetproject;
-	          $budget_edit->id_proyek = $request->idmain;
-	          $budget_edit->id_kelompok = $request->id_kelompok_edit[$j];
-	          $budget_edit->id_daftar = $request->id_daftar_edit[$j];
-	          $budget_edit->limit = preg_replace("/[^0-9]/", "", $request->limit_edit[$j]);
-			  $budget_edit->save();
-	        }
-		}
-		//END INSERT ATAU UPDATE KE TABLE BADGETPROJECT
+                AccurateRequest::send('POST', '/accurate/api/project/save.do?id=' . urlencode($request->hidden_id), $this->accuratePayload($request));
+            });
+        } catch (\Throwable $e) {
+            return $this->accurateFailed($e);
+        }
 
-		//INSERT MULTIPLE
-			// $count = count($request->id_kelompok)-1;
-	  //       for ($i=0; $i < $count; $i++) {
-	  //         $budget = new Budgetproject;
-	  //         $budget->id_proyek = $request->idmain;
-	  //         $budget->id_kelompok = $request->id_kelompok[$i];
-	  //         $budget->id_daftar = $request->id_daftar[$i];
-	  //         $budget->limit = $request->limit[$i];
-			//   $budget->save();
-	  //       }
-	    
-	  //   	//UPDATE MULTIPLE
-	  //   	$idbudget = $request->idbudget;
-			// $id_proyek = $request->idmain;
-			// $id_kelompok = $request->id_kelompok;
-			// $id_daftar = $request->id_daftar;
-			// $limit = $request->limit;
-
-			// foreach($idbudget as $k => $id){
-			// $values = array(
-			// 	'id_proyek' => $id_proyek,
-			// 	'id_kelompok' => $id_kelompok[$k],
-			// 	'id_daftar' => $id_daftar[$k],
-			// 	'limit' => $limit[$k],
-			// );
-
-			// DB::table('budgetproject')->where('id','=',$id)->update($values);
-			// }
-
-		return response()->json(['success' => 'Data is successfully saved']);    
+		return response()->json(['success' => 'Data is successfully saved']);
     }
-
-
 
     public function syncProject() {
         $client = new AccurateApiTokenClient();
@@ -219,19 +173,22 @@ class ProjectController extends Controller
 
     public function destroy($id)
     {
-    	
-    	$token = Api::where('id', 1)->get()->pluck('token');
-		$session = Api::where('id', 1)->get()->pluck('session');
-		$ch = curl_init('https://zeus.accurate.id/accurate/api/project/delete.do?id='.$id);
-		curl_setopt($ch, CURLOPT_CUSTOMREQUEST, "DELETE");
-		curl_setopt($ch, CURLOPT_HTTPHEADER, array(
-			'Accept: application/json',
-			'header' => "Authorization: Bearer ".$token['0'],
-			'X-Session-ID: '.$session['0']));
+        $project = Master_project::where('id_project', $id)->first();
+        if (!$project) {
+            return response()->json(['errors' => ['Project tidak ditemukan.']]);
+        }
+        if (DB::table('pengajuan')->where('id_project', $project->id)->exists()
+            || DB::table('reimbursement')->where('id_project', $project->id)->exists()) {
+            return response()->json(['errors' => ['Project sudah dipakai di pengajuan/reimbursement sehingga tidak bisa dihapus.']]);
+        }
 
-		$result = curl_exec($ch);
-		//HAPUS DATABASE
-		DB::table('master_project')->where('id_project', $id)->delete();
+        try {
+            AccurateRequest::send('DELETE', '/accurate/api/project/delete.do?id=' . urlencode($id));
+        } catch (\Throwable $e) {
+            return $this->accurateFailed($e);
+        }
+        $project->delete();
+
 		return response()->json(['success' => 'Data is successfully deleted']);
     }
 

@@ -136,7 +136,7 @@
                  var html = '';
                  if(data.errors)
                  {
-                 alert('Data gagal disimpan!');
+                 alert('Data gagal disimpan!\n' + data.errors.join('\n'));
                  }
                  if(data.success)
                  {

@@ -32,10 +32,6 @@ class ActivityLogger
         $actorName = null,
         $actorRole = null
     ) {
-        if (!DB::getSchemaBuilder()->hasTable('activity_logs')) {
-            return;
-        }
-
         $actorId = null;
         if (Auth::check()) {
             $actorId = Auth::id();
@@ -48,6 +44,10 @@ class ActivityLogger
         }
 
         try {
+            if (!DB::getSchemaBuilder()->hasTable('activity_logs')) {
+                return;
+            }
+
             DB::table('activity_logs')->insert([
                 'actor_user_id' => $actorId,
                 'actor_name' => $actorName,

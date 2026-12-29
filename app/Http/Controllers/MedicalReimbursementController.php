@@ -16,6 +16,9 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Schema;
 use DB;
 use App\Support\ActivityLogger;
+use App\Support\ClaimAccess;
+use App\Support\EvidenceUploadGuard;
+use App\Support\JabatanClassifier;
 class MedicalReimbursementController extends Controller
 {
 
@@ -158,7 +161,7 @@ class MedicalReimbursementController extends Controller
                         ->select('reimbursement.*','master_project.nama','master_project.no_project','master_project.keterangan')
                         ->where('reimbursement.reimbursement_type',4);
 
-            if(auth()->user()->jabatan == 'karyawan') {
+            if(JabatanClassifier::isEmployeeLike(auth()->user()->jabatan)) {
                 $data = $data->where('reimbursement.id_user', auth()->user()->id);
             }
 
@@ -201,7 +204,7 @@ class MedicalReimbursementController extends Controller
             })
             ->editColumn('no_project', function ($data) {
                
-                return $data->user->name;
+                return optional($data->user)->name ?? $data->created_by ?? '-';
             })
             ->addColumn('nominal_pengajuan', function ($data) {
                 $button ='';
@@ -256,9 +259,11 @@ class MedicalReimbursementController extends Controller
         DB::beginTransaction();
 
         try {
+            EvidenceUploadGuard::assertComplete($request);
+
             $data = [
                 "id_user" => auth()->user()->id,
-                "no_reimbursement" => "UUPD-REIMBURSE-E-00".(Reimbursement::where('no_reimbursement','like',"%-E-%")->count()+1),
+                "no_reimbursement" => "PENDING",
                 "no_invoice" => \App\Support\DuplicateInvoiceChecker::normalizeNumber($request->no_invoice),
                 "date" => $request->date,
                 "reimbursement_department_id" => $request->reimbursement_department_id,
@@ -287,6 +292,7 @@ class MedicalReimbursementController extends Controller
             $data['file'] = $storedFiles[0]['stored'] ?? '';
     
             $data = Reimbursement::create($data);
+            $data->update(['no_reimbursement' => "UUPD-REIMBURSE-E-00".$data->id]);
             ActivityLogger::log(
                 'reimbursement-medical',
                 'create',
@@ -363,18 +369,13 @@ class MedicalReimbursementController extends Controller
             DB::commit();
             return redirect()->back()->with(['success' => 'Reimbursement Berhasil Diajukan']);
 
-        } catch(\Exception $e) {
-            // return var_dump($e);
-            dd($e->getMessage() . " at line ". $e->getLine());
+        } catch(\Illuminate\Validation\ValidationException $e) {
             DB::rollback();
-            return redirect()->back()->withErrors(['Error '.$e->getMessage()]);
-    
+            return redirect()->back()->withInput()->withErrors($e->validator);
         } catch(\Throwable $e) {
-            // return var_dump($e);
-            dd($e->getMessage() . " at line ". $e->getLine());
-
             DB::rollback();
-            return redirect()->back()->withErrors(['Error '.$e->getMessage()]);
+            \Log::error('Medical reimbursement store failed', ['message' => $e->getMessage(), 'line' => $e->getLine(), 'user_id' => auth()->id()]);
+            return redirect()->back()->withInput()->withErrors(['Error '.$e->getMessage()]);
         }
     }
 
@@ -386,8 +387,7 @@ class MedicalReimbursementController extends Controller
      */
     public function show($id)
     {
-        //
-        $data = Reimbursement::find($id);
+        $data = ClaimAccess::findViewableOrAbort($id, 4);
 
         return view('reimbursement-medical.detail',[
             'data' => $data

@@ -30,9 +30,9 @@
               @foreach ($detail as $item)
                   <tr>
                     <td>{{number_format($item->nominal_realisasi,0,',','.')}}</td>
-                    <td><a href="#" class="btn btn-sm btn-info">File</a></td>
+                    <td><a href="{{ url('images/pertanggungjawaban/'.$item->images) }}" target="_blank" class="btn btn-sm btn-info">File</a></td>
                     <td>
-                        <button type="button" onclick="" class="btn btn-danger btn-danger">-</button>
+                        <button type="button" data-id="{{$item->id}}" class="btn btn-danger hapus-bukti">-</button>
                     </td>
                   </tr>
               @endforeach
@@ -52,11 +52,11 @@
             </div>
             <div class="form-group col-md-4">
                 <label>File Bukti</label>
-                <input type="file" name="images[]" class="form-control" required>
+                <input type="file" name="images[]" class="form-control">
             </div>
             <div class="form-group col-md-3">
                 <label>Nominal Realisasi</label>
-                 <input type="text" name="nominal_realisasi[]" id="nominal_realisasi" class="form-control uang" required>
+                 <input type="text" name="nominal_realisasi[]" id="nominal_realisasi" class="form-control uang">
             </div>
             <div >
               <input type="hidden" name="id_peng[]" value="{{$id_pengajuan}}" />
@@ -111,17 +111,22 @@
     }
   });
 
-  deleteDetail(id) {
-    // $.ajax({
-    //   url: '/pertanggungjawaban/detail/'+id,
-    //   method: 'DELETE',
-    //   data: {
-    //     _token: "{{csrf_token()}}"
-    //   },
-    //   success: function() {
-    //     window.reload();
-    //   }
-    // })
+  $(document).off('click.hapusBukti').on('click.hapusBukti', '.hapus-bukti', function(){
+    var tombol = $(this);
+    if (!confirm('Hapus bukti ini?')) return;
+    $.ajax({
+      url: '{{ route('pertanggungjawaban.deleteData') }}',
+      method: 'POST',
+      data: {_token: '{{ csrf_token() }}', id: tombol.data('id')},
+      success: function() { tombol.closest('tr').remove(); },
+      error: showLaporanError
+    });
+  });
+
+  function showLaporanError(xhr) {
+    var body = xhr.responseJSON || {};
+    alert('Data gagal disimpan!\n' + ((body.errors && body.errors[0]) || body.message || ''));
+    $("#action_button").prop("disabled", false);
   }
 
   $(document).ready(function(){
@@ -152,7 +157,8 @@
             $("#action_button").prop("disabled", true);
             
             $.ajax({
-                 url:"../../pertanggungjawaban/change",
+                 url:"{{ url('pertanggungjawaban/change') }}",
+                 error: showLaporanError,
                  method:"POST",
                  data:new FormData(this),
                  contentType: false,
@@ -168,7 +174,8 @@
                  var html = '';
                  if(data.errors)
                  {
-                 alert('Data gagal disimpan!');
+                 alert('Data gagal disimpan!\n' + data.errors.join('\n'));
+                 $("#action_button").prop("disabled", false);
                  }
                  if(data.success)
                  {

@@ -10,10 +10,17 @@ use App\User;
 use App\Listpengajuan;
 use App\Master_project;
 use App\Detail_pencairan;
-use App\Api;
 use App\Notif_push;
 use Auth;
 use Validator;
+use App\Services\Accurate\AccurateRequest;
+use App\Support\EvidenceFileNaming;
+use App\Support\FonnteMessenger;
+use App\Support\JabatanClassifier;
+use App\Support\MonthRange;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 // use \Yajra\Datatables\Datatables;
 
 class PencairanController extends Controller
@@ -49,9 +56,7 @@ class PencairanController extends Controller
                          {
                              $first = $request->first;
                              $last = $request->last;
-                             $tahun = date("Y");
-                             $from = $tahun.'-'.$first.'-01';
-                             $to = $tahun.'-'.$last.'-30';
+                             list($from, $to) = MonthRange::between($first, $last);
 
                           $data = $data->whereBetween('pengajuan.created_at',[$from,$to]);
 
@@ -108,9 +113,7 @@ class PencairanController extends Controller
                        {
                            $first = $request->first;
                            $last = $request->last;
-                           $tahun = date("Y");
-                           $from = $tahun.'-'.$first.'-01';
-                           $to = $tahun.'-'.$last.'-30';
+                           list($from, $to) = MonthRange::between($first, $last);
 
                         $data = $data->whereBetween('pengajuan.created_at',[$from,$to]);
 
@@ -168,9 +171,7 @@ class PencairanController extends Controller
                        {
                            $first = $request->first;
                            $last = $request->last;
-                           $tahun = date("Y");
-                           $from = $tahun.'-'.$first.'-01';
-                           $to = $tahun.'-'.$last.'-30';
+                           list($from, $to) = MonthRange::between($first, $last);
 
                         $data = $data->whereBetween('pengajuan.created_at',[$from,$to]);
 
@@ -218,9 +219,7 @@ class PencairanController extends Controller
                      {
                          $first = $request->first;
                          $last = $request->last;
-                         $tahun = date("Y");
-                         $from = $tahun.'-'.$first.'-01';
-                         $to = $tahun.'-'.$last.'-30';
+                         list($from, $to) = MonthRange::between($first, $last);
 
                       $data = $data->whereBetween('created_at',[$from,$to]);
 
@@ -238,6 +237,7 @@ class PencairanController extends Controller
       }
 
       public function cektermin($id){
+        $this->abortUnlessViewable($id);
         $data = DB::table("pencairan")
         ->where("id_pengajuan",$id)
         ->orderBy('id','ASC')
@@ -262,9 +262,7 @@ class PencairanController extends Controller
                      {
                          $first = $request->first;
                          $last = $request->last;
-                         $tahun = date("Y");
-                         $from = $tahun.'-'.$first.'-01';
-                         $to = $tahun.'-'.$last.'-30';
+                         list($from, $to) = MonthRange::between($first, $last);
 
                       $data = $data->whereBetween('created_at',[$from,$to]);
 
@@ -292,6 +290,7 @@ class PencairanController extends Controller
          }
 
          $id_pengajuan = (int) $data->id;
+         $this->abortUnlessViewable($id_pengajuan);
          $pengajuan = DB::select('SELECT * FROM pengajuan WHERE id = ?', [$id_pengajuan]);
          if (empty($pengajuan)) {
              abort(404, 'Pengajuan tidak ditemukan.');
@@ -318,6 +317,7 @@ class PencairanController extends Controller
         {
             $data = Pencairan::findOrFail($id);
             $id_pengajuan = $data['id_pengajuan'];
+            $this->abortUnlessViewable($id_pengajuan);
             $qry_pengajuan = DB::table("pengajuan")->where("id",$id_pengajuan)->pluck("id_user");
             $qry_project = DB::table("pengajuan")->where("id",$id_pengajuan)->pluck("id_project");
             $id_user = $qry_pengajuan['0'];
@@ -334,9 +334,10 @@ class PencairanController extends Controller
 
       public function detailPush($id) {
 
-        $qry_pencairan = DB::table("pencairan")->where("id",$id)->pluck("id_pengajuan");
-        $id_pengajuan = $qry_pencairan['0'];
+        $id_pengajuan = Pencairan::findOrFail($id)->id_pengajuan;
+        $this->abortUnlessViewable($id_pengajuan);
         $qry_notifpush = DB::table("notif_push")->where("id_pengajuan",$id_pengajuan)->where('id_pencairan',$id)->where('read_at','')->pluck("id");
+        abort_if($qry_notifpush->isEmpty(), 404);
         $id_notif = $qry_notifpush['0'];
 
         DB::table('notif_push')->where('id_pengajuan', $id_pengajuan)->where('id_pencairan',$id)->update(['read_at' => date('d-m-Y')]);
@@ -353,182 +354,138 @@ class PencairanController extends Controller
           return json_encode($daftar);
       }
 
+      private function fail($message)
+      {
+        throw new HttpResponseException(response()->json(['errors' => [$message]], 422));
+      }
+
+      private function authorizeRole(array $roles)
+      {
+        abort_unless(JabatanClassifier::hasRole(Auth::user()->jabatan, $roles), 403, 'Anda tidak berhak melakukan aksi ini.');
+      }
+
+      /** Karyawan hanya boleh melihat pencairan dari pengajuannya sendiri. */
+      private function abortUnlessViewable($id_pengajuan)
+      {
+        abort_if(
+            JabatanClassifier::isEmployeeLike(Auth::user()->jabatan)
+            && !Pengajuan::whereKey($id_pengajuan)->where('id_user', Auth::id())->exists(),
+            403
+        );
+      }
+
       public function storePayment(Request $request)
       {
-        \DB::beginTransaction();
+        $this->authorizeRole(['Finance']);
+
+        $error = Validator::make($request->all(), [
+            'id'    =>  'required',
+            'metode'    =>  'required',
+            'sumber'    =>  'required',
+            'penerima'    =>  'required',
+            'bank'    =>  'required',
+            'no_rek'    =>  'required',
+            'transDate'    =>  'required|date_format:d/m/Y',
+            'file_bukti'         =>  'required|file|mimes:jpg,jpeg,png,gif,webp,pdf',
+        ]);
+
+        if($error->fails())
+        {
+            return response()->json(['errors' => $error->errors()->all()]);
+        }
+
+        // Nama & ekstensi file ditentukan server dari isi file, bukan dari nama file kiriman browser.
+        $image = $request->file('file_bukti');
+        $new_name = EvidenceFileNaming::generateFilename((string) $image->getMimeType(), (string) $image->getClientOriginalExtension());
+        $image->move(public_path('images/file_bukti'), $new_name);
 
         try {
-
-            $rules = array(
-                'metode'    =>  'required',
-                'sumber'    =>  'required',
-                'penerima'    =>  'required',
-                'bank'    =>  'required',
-                'no_rek'    =>  'required',
-                'file_bukti'         =>  'required|file',
-            );
-
-            $error = Validator::make($request->all(), $rules);
-
-            if($error->fails())
-            {
-                return response()->json(['errors' => $error->errors()->all()]);
+            $dt = DB::transaction(function () use ($request, $new_name) {
+                return $this->recordPayment($request, $new_name);
+            });
+        } catch (\Throwable $e) {
+            @unlink(public_path('images/file_bukti/'.$new_name));
+            if ($e instanceof HttpResponseException) {
+                throw $e;
             }
+            Log::error('Pencairan gagal disimpan', ['id_pencairan' => $request->id, 'error' => $e->getMessage()]);
 
-            $image = $request->file('file_bukti');
-            $new_name = rand() . '.' . $image->getClientOriginalExtension();
-            $image->move(public_path('images/file_bukti'), $new_name);
-
-            $tgl_pencairan = date("Y-m-d", strtotime($request->transDate));
-            $nominal = str_replace(".", "", $request->ammount);
-            $form_data = array(
-                'id_pencairan'        =>  $request->id,
-                'metode'        =>  $request->metode,
-                'sumber'        =>  $request->sumber,
-                'tgl_pencairan'        =>  $tgl_pencairan,
-                'penerima'        =>  $request->penerima,
-                'bank'        =>  $request->bank,
-                'no_rek'        =>  $request->no_rek,
-                'nominal'        =>  $nominal,
-                'keterangan'        =>  $request->description,
-                'created_by'        =>  Auth::user()->username,
-                'updated_by'        =>  "-",
-                'file_bukti'             =>  $new_name
-            );
-
-            Detail_pencairan::create($form_data);
-
-            $form_edit = array(
-              'status'             =>  1
-            );
-            Pencairan::whereId($request->id)->update($form_edit);
-
-            $qry_pencairan = DB::table("pencairan")->where("id",$request->id)->pluck("id_pengajuan");
-            $id_pengajuan = $qry_pencairan['0'];
-            DB::table('notif_push')->where('id_pengajuan', $id_pengajuan)->where('id_pencairan',$request->id)->update(['read_at' => date('d-m-Y')]);
-
-            $date = date('Y-m-d H:i:s');
-            $c = DB::table('pengajuan')
-            ->join('pencairan','pengajuan.id','pencairan.id_pengajuan')
-            ->where('pencairan.id', $request->id)
-            ->pluck('pengajuan.no_pengajuan');
-            $ix= Auth::user()->name;
-            DB::insert('insert into notif (data, created_at, created_by) values (?, ?, ?)', ['Pengajuan Anda Telah Dicairkan Dengan ID '.$c[0].' Dengan Nominal '.$request->ammount, $date, $ix]);
-            /// update total pencairan di tbl pengajuan
-            $id = DB::table('pengajuan')
-            ->join('pencairan','pengajuan.id','pencairan.id_pengajuan')
-            ->where('pencairan.id', $request->id)
-            ->pluck('pengajuan.id');
-
-            $cek = DB::table('pencairan')
-            ->select( DB::raw('SUM(nominal) as total'))
-            ->where('id_pengajuan', $id[0])
-            ->where('status', 1)
-            ->pluck('total');
-
-
-            $cok = DB::table('pengajuan')
-            ->join('pencairan','pengajuan.id','pencairan.id_pengajuan')
-            ->where('pencairan.id', $request->id)
-            ->pluck('pengajuan.nominal_pengajuan');
-
-
-            $a = $cok[0];
-            $b = $cek[0];
-            $hit = $b/100 * $a;
-
-            $sisa_pengajuan = $a-$hit;
-
-            $form_data = array(
-                'sisa_pengajuan'        =>  $sisa_pengajuan
-            );
-            Pengajuan::whereId($id[0])->update($form_data);
-
-            $dt = Pengajuan::find($id[0]);
-            $user = \App\User::where('id',$dt->id_user)->first();
-            $curl = \Curl::to('https://api.fonnte.com/send')
-                        ->withHeaders([
-                            'Authorization: ' . config('services.fonnte.token')
-                        ])
-                        ->withData([
-                            'target' => $user->phoneNumber,
-                            'message' => "Hai *".$user->name."*,\n\nPengajuan Anda dengan *".$dt->no_pengajuan."* sebesar *Rp ".number_format($dt->nominal_pengajuan,0,',','.')."* telah dicairkan.\n\nTerima kasih.
-    \n\nKlik untuk melihat detail pengajuan : ".url('/pengajuan')
-                        ])
-                        ->post();
-
-
-
-            //POST API KE JURNAL UMUM
-            $token = Api::where('id', 1)->get()->pluck('token');
-            $session = Api::where('id', 1)->get()->pluck('session');
-            $url = 'https://zeus.accurate.id/accurate/api/journal-voucher/save.do';
-                $data = array (
-                  'detailJournalVoucher' =>
-                  array (
-                  0 =>
-                  array (
-                  'accountNo' => '12005',
-                  'amount' => $nominal,
-                  'amountType' => 'DEBIT',
-                  'subsidiaryType' => 'EMPLOYEE',
-                  'employeeNo' => $request->employeeNo,
-                  'departmentName' => $request->departmentName,
-                  'projectNo' => $request->projectNo,
-                  ),
-                  1 =>
-                  array (
-                  'accountNo' => $request->sumber,
-                  'amount' => $nominal,
-                  'amountType' => 'CREDIT',
-                  'subsidiaryType' => 'EMPLOYEE',
-                  'employeeNo' => $request->employeeNo,
-                  'departmentName' => $request->departmentName,
-                  'projectNo' => $request->projectNo,
-                  ),
-                  ),
-                  'transDate' => $request->transDate,
-                  'description' => $request->description,
-            );
-
-            $postData =  json_encode($data,JSON_UNESCAPED_SLASHES);
-            $ch = curl_init($url);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, 0);
-            curl_setopt($ch, CURLOPT_POST, 1);
-            curl_setopt($ch, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
-            curl_setopt($ch, CURLOPT_CUSTOMREQUEST, "POST");
-            curl_setopt($ch, CURLOPT_POSTFIELDS, $postData);
-            curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
-            curl_setopt($ch, CURLOPT_FOLLOWLOCATION, 1);
-            curl_setopt($ch, CURLOPT_ENCODING , 1);
-            curl_setopt($ch, CURLOPT_HTTPHEADER, array(
-              "Content-Type: application/json",
-              'header' => "Authorization: Bearer ".$token['0'],
-              'X-Session-ID: '.$session['0']));
-            $result = curl_exec($ch);
-            curl_close($ch);
-
-            DB::commit();
-            return response()->json(['success' => 'Data Added successfully.']);
-          } catch(\Exception $e) {
-            DB::rollback();
-            return response()->json(['success' => 'Error : '.$e->getMessage()]);
-        } catch(\Throwable $e) {
-            DB::rollback();
-            return response()->json(['success' => 'Error : '.$e->getMessage()]);
+            return response()->json(['errors' => ['Pencairan gagal disimpan. '.$e->getMessage()]]);
         }
-        
 
-          //END POST API KE JURNAL UMUM
+        $user = User::find($dt->id_user);
+        if ($user) {
+            FonnteMessenger::send($user->phoneNumber, "Hai *".$user->name."*,\n\nPengajuan Anda dengan *".$dt->no_pengajuan."* sebesar *Rp ".number_format($dt->nominal_pengajuan,0,',','.')."* telah dicairkan.\n\nTerima kasih.\n\nKlik untuk melihat detail pengajuan : ".url('/pengajuan'), ['channel' => 'pencairan_submitter']);
+        }
 
-          // return response()->json(['success' => 'Data Added successfully.']);
+        return response()->json(['success' => 'Data Added successfully.']);
+      }
+
+      /** Dijalankan di dalam transaksi: kalau Accurate menolak, catatan lokal ikut dibatalkan. */
+      private function recordPayment(Request $request, $file_bukti)
+      {
+        $pencairan = Pencairan::whereKey($request->id)->lockForUpdate()->first();
+        if (!$pencairan) {
+            $this->fail('Termin pencairan tidak ditemukan.');
+        }
+        if ((string) $pencairan->status === '1') {
+            $this->fail('Termin ini sudah dicairkan.');
+        }
+        $pengajuan = Pengajuan::whereKey($pencairan->id_pengajuan)->lockForUpdate()->first();
+        if (!$pengajuan || (int) $pengajuan->status !== 4) {
+            $this->fail('Pengajuan belum disetujui sampai tahap akhir.');
+        }
+
+        // Nominal dari persentase termin yang disetujui, bukan dari form.
+        $persen = $pencairan->nominal === null || $pencairan->nominal === '' ? 100 : (float) $pencairan->nominal;
+        $nominal = round($persen / 100 * (float) $pengajuan->nominal_pengajuan);
+
+        Detail_pencairan::create([
+            'id_pencairan'        =>  $pencairan->id,
+            'metode'        =>  $request->metode,
+            'sumber'        =>  $request->sumber,
+            'tgl_pencairan'        =>  Carbon::createFromFormat('d/m/Y', $request->transDate)->format('Y-m-d'),
+            'penerima'        =>  $request->penerima,
+            'bank'        =>  $request->bank,
+            'no_rek'        =>  $request->no_rek,
+            'nominal'        =>  $nominal,
+            'keterangan'        =>  $request->description,
+            'created_by'        =>  Auth::user()->username,
+            'updated_by'        =>  "-",
+            'file_bukti'             =>  $file_bukti
+        ]);
+
+        $pencairan->update(['status' => 1, 'nominal' => $persen]);
+        DB::table('notif_push')->where('id_pengajuan', $pengajuan->id)->where('id_pencairan', $pencairan->id)->update(['read_at' => date('d-m-Y')]);
+        DB::insert('insert into notif (data, created_at, created_by) values (?, ?, ?)', ['Pengajuan Anda Telah Dicairkan Dengan ID '.$pengajuan->no_pengajuan.' Dengan Nominal '.number_format($nominal,0,',','.'), date('Y-m-d H:i:s'), Auth::user()->name]);
+
+        $dibayar = (float) Pencairan::where('id_pengajuan', $pengajuan->id)->where('status', 1)->sum('nominal');
+        $pengajuan->update(['sisa_pengajuan' => round((float) $pengajuan->nominal_pengajuan * (1 - $dibayar / 100))]);
+
+        // Terakhir: posting jurnal umum. Exception di sini membatalkan semua perubahan di atas.
+        $baris = [
+            'amount' => $nominal,
+            'subsidiaryType' => 'EMPLOYEE',
+            'employeeNo' => User::whereKey($pengajuan->id_user)->value('username'),
+            'departmentName' => $request->departmentName,
+            'projectNo' => Master_project::whereKey($pengajuan->id_project)->value('no_project'),
+        ];
+        AccurateRequest::send('POST', '/accurate/api/journal-voucher/save.do', [
+            'detailJournalVoucher' => [
+                ['accountNo' => '12005', 'amountType' => 'DEBIT'] + $baris,
+                ['accountNo' => $request->sumber, 'amountType' => 'CREDIT'] + $baris,
+            ],
+            'transDate' => $request->transDate,
+            'description' => $request->description,
+        ]);
+
+        return $pengajuan;
       }
 
       public function storePushNotif(Request $request)
       {
+          $this->abortUnlessViewable($request->id_pengajuan);
           $rules = array(
-              'id_user'    =>  'required',
               'id_pengajuan'    =>  'required',
               'id_pencairan'    =>  'required',
           );
@@ -543,7 +500,7 @@ class PencairanController extends Controller
           $form_data = array(
               'id_pencairan'        =>  $request->id_pencairan,
               'id_pengajuan'        =>  $request->id_pengajuan,
-              'id_user'        =>  $request->id_user,
+              'id_user'        =>  Auth::id(),
               'jabatan'        =>  "Finance",
               'keterangan'        =>  "Melakukan permintaan pencairan dana berdasarkan termin sebesar ".$request->nominal."%",
               'created_by'        =>  Auth::user()->username,
@@ -556,8 +513,8 @@ class PencairanController extends Controller
 
       public function storePushNotifOwner(Request $request)
       {
+          $this->authorizeRole(['Finance']);
           $rules = array(
-              'id_user'    =>  'required',
               'id_pengajuan'    =>  'required',
               'id_pencairan'    =>  'required',
           );
@@ -572,7 +529,7 @@ class PencairanController extends Controller
           $form_data = array(
               'id_pencairan'        =>  $request->id_pencairan,
               'id_pengajuan'        =>  $request->id_pengajuan,
-              'id_user'        =>  $request->id_user,
+              'id_user'        =>  Auth::id(),
               'jabatan'        =>  "Owner",
               'keterangan'        =>  $request->keterangan,
               'created_by'        =>  Auth::user()->username,
@@ -611,6 +568,7 @@ class PencairanController extends Controller
             );
         }
         $id_pengajuan = $query[0];
+        $this->abortUnlessViewable($id_pengajuan);
         $query_proyek = DB::table('pengajuan')->where('id', $id_pengajuan)->pluck('id_project');
         $id_proyek = $query_proyek->isNotEmpty() ? $query_proyek[0] : null;
         $pengajuan = DB::select('SELECT * FROM pengajuan WHERE id = ?', [$id_pengajuan]);
@@ -629,96 +587,75 @@ class PencairanController extends Controller
         return view('pencairan/detail_pencairan', ['id' => $id, 'pencairan' => $pencairan, 'pengajuan' => $pengajuan, 'proyek' => $proyek, 'metode' => $metode, 'sumber' => $sumber, 'pengirim' => $pengirim]);
       }
 
-      public function project($id)
+      /** Termin hanya boleh diatur Owner, dan hanya selama belum dicairkan. */
+      private function unpaidTerminOrFail($id)
       {
-        $states = DB::table("master_project")
-        ->where("id",$id)
-        ->pluck("nama","keterangan");
-        return json_encode($states);
-      }
-
-      public function store(request $request){
-        $id_user = Auth::user()->id;
-        $nama = Auth::user()->name;
-        $cek =  DB::table('pengajuan')
-        ->max('id');
-
-         $cek_hasil = $cek+1;
-
-        $kitabs = new Pengajuan;
-        $kitabs->id = $cek_hasil;
-        $kitabs->no_pengajuan = $request->no_pengajuan;
-        $kitabs->id_project = $request->id_project;
-        $kitabs->id_user = $id_user;
-        $kitabs->limit_sisa = $request->limit_sisa;
-        $kitabs->nominal_pengajuan = $request->limit_sisa;
-        $kitabs->status = 0;
-        $kitabs->created_by = $nama;
-        $kitabs->save();
-
-        $hitung = count($request->id_kelompok);
-
-        for ($i=0; $i < $hitung; $i++) {
-          $tsd = new Listpengajuan;
-          $tsd->id_pengajuan = $cek_hasil;
-          $tsd->id_kelompok = $request->id_kelompok[$i];
-          $tsd->id_daftar = $request->id_daftar[$i];
-          $tsd->keterangan = $request->keterangan_pengajuan[$i];
-          $tsd->created_by = $nama;
-          $tsd->save();
+        $termin = Pencairan::find($id);
+        if (!$termin) {
+          $this->fail('Termin pencairan tidak ditemukan.');
         }
-        return response()->json(['success' => 'Data Added successfully.']);
+        if ((string) $termin->status === '1') {
+          $this->fail('Termin yang sudah dicairkan tidak bisa diubah atau dihapus.');
+        }
 
+        return $termin;
       }
+
       public function addtermin($id){
-        $x = DB::table("pencairan")
-        ->max('id');
-        $d = $x+1;
+        $this->authorizeRole(['Owner']);
+        abort_unless(Pengajuan::whereKey($id)->where('status', '4')->exists(), 404);
+
         $tsd = new Pencairan;
-        $tsd->id = $d;
         $tsd->id_pengajuan = $id;
+        $tsd->nominal = 0;
+        $tsd->status = 0;
         $tsd->save();
 
-        return response()->json($d);
-        // return response()->json(['success' => 'Data is successfully updated']);
+        return response()->json($tsd->id);
       }
 
       public function updatedtermin(request $request){
-        $hitung = count($request->nominal_termin);
-        $nama= Auth::user()->name;
-        // dd($request->nominal_termin);
+        $this->authorizeRole(['Owner']);
 
-        for ($i=0; $i < $hitung; $i++) {
-          // print($i);
-          $form_data = array(
-              'nominal'     =>  $request->nominal_termin[$i],
-              'date'        =>  $request->date[$i],
-              'status'      =>  $request->status[$i],
-              'created_by'  =>  $nama
+        DB::transaction(function () use ($request) {
+          $pengajuanIds = [];
+          foreach ((array) $request->id_termins as $i => $id) {
+            $termin = Pencairan::find($id);
+            // Termin yang sudah dicairkan ikut terkirim dari form (readonly); biarkan apa adanya.
+            if (!$termin || (string) $termin->status === '1') {
+              continue;
+            }
+            $persen = (float) ($request->nominal_termin[$i] ?? 0);
+            if ($persen <= 0) {
+              $this->fail('Persentase termin harus lebih dari 0.');
+            }
+            $termin->update([
+                'nominal'     =>  $persen,
+                'date'        =>  $request->date[$i] ?? null,
+                'created_by'  =>  Auth::user()->name
+            ]);
+            $pengajuanIds[$termin->id_pengajuan] = true;
+          }
 
-
-          );
-          Pencairan::whereId($request->id_termins[$i])->update($form_data);
-
-        }
+          foreach (array_keys($pengajuanIds) as $idPengajuan) {
+            if ((float) Pencairan::where('id_pengajuan', $idPengajuan)->sum('nominal') > 100) {
+              $this->fail('Total persentase termin tidak boleh melebihi 100%.');
+            }
+          }
+        });
 
         return response()->json(['success' => 'Data is successfully updated']);
-
       }
 
       public function push(request $request){
         return response()->json(['success' => 'Data is successfully updated']);
-
       }
 
       public function delete($id){
-          Pencairan::find($id)->delete();
-          return response()->json(['success' => 'Data is successfully updated']);
+        $this->authorizeRole(['Owner']);
+        $this->unpaidTerminOrFail($id)->delete();
 
-
+        return response()->json(['success' => 'Data is successfully updated']);
       }
-
-
-
 
 }

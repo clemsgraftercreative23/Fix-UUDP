@@ -2,9 +2,11 @@
 
 @section('content')
 
-<?php function rupiah($angka)
-{
-    return number_format($angka, 0, ',', '.');
+<?php if (!function_exists('rupiah')) {
+    function rupiah($angka)
+    {
+        return number_format($angka, 0, ',', '.');
+    }
 } ?>
 
 @php
@@ -137,7 +139,7 @@ if (!function_exists('driver_attachment_rows')) {
                 <div class="card">
                     <div class="card-body">
                         <h5 class="card-title">DETAIL REIMBURSEMENT DRIVER</h5><hr>
-                        <p>Below is the reimbursement data submitted by <b>{{$data->user->name}}</b>.</p>
+                        <p>Below is the reimbursement data submitted by <b>{{ optional($data->user)->name ?? $data->created_by }}</b>.</p>
                         @php
                           $isOwnSubmission = (int) auth()->id() === (int) $data->id_user;
                           $isAssignedHeadDept = auth()->user()->isHeadDeptApproverForSubmitter((int) $data->id_user);
@@ -352,6 +354,7 @@ if (!function_exists('driver_attachment_rows')) {
                         @if ((!$isOwnSubmission || $isSuperadmin) && ((auth()->user()->jabatan == 'Direktur Operasional' && $isAssignedHeadDept) || $isSuperadmin)) 
                                 <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                     @csrf
+                                    <input type="hidden" name="current_status" value="{{ $data->status }}">
                                     @if($data->status == 0)
                                   		<button type="button" class="btn btn-warning" data-toggle="modal" data-target="#formModaEdit" id="{{Request::segment(2)}}">Edit</button>
                                         <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Approve</button>
@@ -372,6 +375,7 @@ if (!function_exists('driver_attachment_rows')) {
                         @if ((!$isOwnSubmission || $isSuperadmin) && in_array(auth()->user()->jabatan, ['Finance', 'HR GA', 'superadmin', 'admin'], true))
                             <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                 @csrf
+                                <input type="hidden" name="current_status" value="{{ $data->status }}">
                                 @if($data->status == 1)
                                 <button type="button" class="btn btn-warning" data-toggle="modal" data-target="#formModaEdit" id="{{Request::segment(2)}}">Edit</button>
                                 <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Approve</button>
@@ -383,6 +387,7 @@ if (!function_exists('driver_attachment_rows')) {
                         @if ((!$isOwnSubmission || $isSuperadmin) && $data->status == 2 && auth()->user()->jabatan == 'Finance Supervisor')
                             <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                 @csrf
+                                <input type="hidden" name="current_status" value="{{ $data->status }}">
                                 <button type="button" class="btn btn-warning" data-toggle="modal" data-target="#formModaEdit" id="{{Request::segment(2)}}">Edit</button>
                                 <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Approve (Finance Supervisor)</button>
                                 <button type="button" class="btn btn-danger" data-toggle="modal" data-target="#modalReject" name="reject_button" id="reject_button">Reject</button>
@@ -391,6 +396,7 @@ if (!function_exists('driver_attachment_rows')) {
                         @if ((!$isOwnSubmission || $isSuperadmin) && $data->status == 2 && in_array(auth()->user()->jabatan, ['Owner', 'superadmin', 'admin'], true))
                             <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                 @csrf
+                                <input type="hidden" name="current_status" value="{{ $data->status }}">
                                 <button type="button" class="btn btn-warning" data-toggle="modal" data-target="#formModaEdit" id="{{Request::segment(2)}}">Edit</button>
                                 <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Approve ke settlement (Owner)</button>
                                 <button type="button" class="btn btn-danger" data-toggle="modal" data-target="#modalReject" name="reject_button" id="reject_button">Reject</button>
@@ -399,6 +405,7 @@ if (!function_exists('driver_attachment_rows')) {
                         @if ((!$isOwnSubmission || $isSuperadmin) && $data->status == 11 && in_array(auth()->user()->jabatan, ['Finance Manager', 'Owner', 'superadmin', 'admin'], true))
                             <form action="{{url('/').'/reimbursement/approve/'.$data->id}}" method="POST">
                                 @csrf
+                                <input type="hidden" name="current_status" value="{{ $data->status }}">
                                 <button type="button" class="btn btn-warning" data-toggle="modal" data-target="#formModaEdit" id="{{Request::segment(2)}}">Edit</button>
                                 <button type="submit" class="btn btn-primary" name="finish_button" id="finish_button">Approve (Finance Manager)</button>
                                 <button type="button" class="btn btn-danger" data-toggle="modal" data-target="#modalReject" name="reject_button" id="reject_button">Reject</button>
@@ -423,9 +430,10 @@ if (!function_exists('driver_attachment_rows')) {
 				<form method="post" id="sample_form" action="{{url('/')."/reimbursement-driver/update-approval/".$data->id}}" enctype="multipart/form-data">
             @endif -->
                   
-            <form method="post" id="sample_form" action="{{url('/')."/reimbursement-driver/update-approval/".$data->id}}" enctype="multipart/form-data">
+            <form method="post" id="sample_form" action="{{url('/')."/reimbursement-driver/update-approval/".$data->id}}" enctype="multipart/form-data" data-max-files="{{ (int) ini_get('max_file_uploads') }}">
             
             @csrf
+            <input type="hidden" name="current_status" value="{{ $data->status }}">
             @method('PUT')
             <input type="hidden" name="deletedId" :model="deletedId">
               <div class="modal-dialog modal-xl">
@@ -759,6 +767,7 @@ if (!function_exists('driver_attachment_rows')) {
         <div class="modal-body">
         <form action="{{url('/reimbursement/reject/'.$data->id)}}" method="POST">
             @csrf
+            <input type="hidden" name="current_status" value="{{ $data->status }}">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="exampleModalLabel">Reject Reason</h5>
@@ -2717,7 +2726,8 @@ if (!function_exists('driver_attachment_rows')) {
           });
       
           $("body").on("click",".remove-item",function(){ 
-           $(this).parents(".fieldGroup").remove();
+           window.DriverUpload.removeRow($(this).closest(".fieldGroup"));
+           change_price();
           });
       
           function bindExistingPreviewThumbnails() {

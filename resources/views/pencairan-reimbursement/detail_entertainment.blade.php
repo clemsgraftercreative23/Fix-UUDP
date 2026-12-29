@@ -43,6 +43,11 @@
                             {{ session()->get('success') }}
                         </div>
                         @endif
+                        @if(session()->has('warning'))
+                        <div class="alert alert-warning">
+                            {{ session()->get('warning') }}
+                        </div>
+                        @endif
                         @if ($errors->any())
                             @foreach ($errors->all() as $error)
                                 <div class="alert alert-danger">
@@ -245,7 +250,7 @@
                         <div class="col-md-2">
                             <div class="form-group">
                                 <label>Bank</label>
-                                <input readonly type="text" class="form-control" name="bank" value="{{number_format($cash,0,',','.')}}" />
+                                <input readonly type="text" class="form-control" name="bank" value="{{$data->bank}}" />
                             </div>
                         </div>
                         <div class="col-md-2">
@@ -474,6 +479,8 @@
                                         </form>
                                     </div>
                                 @endif
+                            @elseif (\App\Support\AccurateSyncState::blockedReason($data) !== null)
+                                @include('pencairan-reimbursement._accurate_unresolved')
                             @else
                                 @if ($data->accurate_sync_status === 'reversed')
                                     <div class="alert alert-warning text-left" style="max-width:900px;margin:0 auto 12px auto;">

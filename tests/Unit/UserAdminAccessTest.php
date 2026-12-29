@@ -59,7 +59,7 @@ class UserAdminAccessTest extends TestCase
     public function test_profile_save_ignores_the_submitted_id()
     {
         $queries = DB::pretend(function () {
-            (new KaryawanController)->update(new Request(['id' => 2, 'name' => 'x', 'password' => 'secret']));
+            (new KaryawanController)->update(new Request(['id' => 2, 'name' => 'x', 'password' => 'rahasia-baru', 'repassword' => 'rahasia-baru']));
         });
 
         $this->assertCount(1, $queries);

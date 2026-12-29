@@ -3,10 +3,6 @@
 @section('content')
 
 <?php
-function rupiah($angka)
-{
-    return number_format((float) $angka, 2, ',', '.');
-}
 if (!function_exists('travel_detail_idr')) {
     /** Format IDR sama seperti edit: 2 desimal, titik ribuan, koma desimal. */
     function travel_detail_idr($angka)

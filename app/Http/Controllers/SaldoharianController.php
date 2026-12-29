@@ -4,20 +4,20 @@ namespace App\Http\Controllers;
 
 
 use App\Saldoharian;
-use App\Api;
 use Illuminate\Http\Request;
 use Validator;
 use DataTables;
 use Auth;
 use DB;
 use Hash;
+use Illuminate\Support\Carbon;
 
 class SaldoharianController extends Controller
 {
 
     public function __construct()
     {
-        $this->middleware('auth');
+        $this->middleware(['auth', 'admin']);
     }
 
     public function index () {
@@ -29,7 +29,7 @@ class SaldoharianController extends Controller
     public function store(Request $request)
     {
         $rules = array(
-            'tanggal'    =>  'required',
+            'tanggal'    =>  'required|date_format:d/m/Y',
             'saldo'     =>  'required',
             'bank'     =>  'required',
         );
@@ -41,11 +41,12 @@ class SaldoharianController extends Controller
             return response()->json(['errors' => $error->errors()->all()]);
         }
 
-        $tgl = date("Y-m-d", strtotime($request->tanggal));
+        // Form memakai dd/mm/yyyy; strtotime() membacanya sebagai mm/dd (atau gagal jadi 1970-01-01).
+        $tgl = Carbon::createFromFormat('d/m/Y', $request->tanggal)->format('Y-m-d');
 
         $form_data = array(
             'tanggal'        =>  $tgl,
-            'saldo'         =>  $request->saldo,
+            'saldo'         =>  preg_replace('/\D/', '', $request->saldo),
             'bank'         =>  $request->bank,
             'created_by'         => Auth::user()->username,
             'updated_by'         =>  "-"

@@ -121,6 +121,69 @@ window.DriverUpload = (function () {
     return $tbody.find('tr').index($row);
   }
 
+  /** Nama input per baris dengan nomor baris diganti ke idx; nama lain dibiarkan. */
+  function rowInputName(name, idx) {
+    return name.replace(/^(attachments|keep_attachment_ids|keep_attachment_ids_present)\[\d+\]/, '$1[' + idx + ']');
+  }
+
+  function formRows() {
+    return Array.prototype.slice.call(document.querySelectorAll('#dynamic_field tbody tr.fieldGroup'));
+  }
+
+  /**
+   * toll[], amount[] dkk. otomatis bergeser saat sebuah baris dihapus, tapi
+   * attachments[n] dan keep_attachment_ids[n] memakai nomor saat file dipasang.
+   * Tanpa disamakan lagi, bukti baris berikutnya hilang atau pindah baris.
+   */
+  function reindexRows() {
+    formRows().forEach(function (row, idx) {
+      row.querySelectorAll('input[name^="attachments["], input[name^="keep_attachment_ids"]').forEach(function (input) {
+        input.name = rowInputName(input.name, idx);
+      });
+    });
+  }
+
+  /** Hapus satu baris form beserta chip file-nya (Step 1 Entertainment), lalu rapikan nomor barisnya. */
+  function removeRow(row) {
+    var removed = formRows().indexOf($(row)[0]) + 1;
+    if (!removed) {
+      return;
+    }
+    $(row).remove();
+    document.querySelectorAll('.et-top-evidence-item[data-row]').forEach(function (chip) {
+      var rowNo = parseInt(chip.getAttribute('data-row'), 10);
+      if (rowNo === removed) {
+        chip.remove();
+      } else if (rowNo > removed) {
+        chip.setAttribute('data-row', String(rowNo - 1));
+      }
+    });
+    reindexRows();
+  }
+
+  /**
+   * Dipanggil tepat sebelum form terkirim. attachments_expected dipakai server
+   * untuk tahu kalau ada file yang dibuang PHP (max_file_uploads).
+   * @returns {boolean} false kalau jumlah file melebihi batas server.
+   */
+  function prepareSubmit(form) {
+    reindexRows();
+    var count = $(form).find('.pending-attachment-input').filter(function () {
+      return this.files && this.files.length > 0;
+    }).length;
+
+    $(form).find('input[name="attachments_expected"]').remove();
+    $('<input type="hidden" name="attachments_expected">').val(count).appendTo(form);
+
+    var max = parseInt($(form).attr('data-max-files'), 10) || 0;
+    if (max && count > max) {
+      window.alert('Maksimal ' + max + ' file bukti per pengiriman (sekarang ' + count + '). '
+        + 'Simpan sebagian dulu sebagai Draft, lalu tambahkan sisanya dari draft tersebut.');
+      return false;
+    }
+    return true;
+  }
+
   function getPreviewDivFromRow(row) {
     return $(row).find('[id^="preview_"]').first();
   }
@@ -346,10 +409,11 @@ window.DriverUpload = (function () {
       // anyway would leave the user unable to click Submit/Draft again --
       // the blocked check's popup would then only ever show once, since a
       // disabled button fires no further click/submit at all.
-      if (e.isDefaultPrevented()) {
-        return;
-      }
+      // Checked inside the timeout so handlers that run after this one count too.
       setTimeout(function () {
+        if (e.isDefaultPrevented()) {
+          return;
+        }
         $form.find(
           '#action_button, #action_button_draft, button[type="submit"][name="save"], button[type="submit"][name="save_draft"]'
         ).prop('disabled', true);
@@ -397,6 +461,12 @@ window.DriverUpload = (function () {
       return;
     }
     window.__driverUploadBound = true;
+
+    $(document).on('submit', '#sample_form', function (e) {
+      if (!prepareSubmit(this)) {
+        e.preventDefault();
+      }
+    });
 
     $('body').on('click', '.remove-pending-attachment', function () {
       removePendingPreview($(this).closest('.pending-attachment-item'));
@@ -468,6 +538,10 @@ window.DriverUpload = (function () {
     captureFromVideo: captureFromVideo,
     getCameraConstraints: getCameraConstraints,
     getRowIndex: getRowIndex,
+    rowInputName: rowInputName,
+    reindexRows: reindexRows,
+    removeRow: removeRow,
+    prepareSubmit: prepareSubmit,
     getPreviewDivFromRow: getPreviewDivFromRow,
     appendAttachmentInput: appendAttachmentInput,
     renderFilePreview: renderFilePreview,
