@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class ApprovalReminderLog extends Model
 {
+    use \App\Support\KeepsDateFormat;
     protected $table = 'approval_reminder_logs';
 
     protected $guarded = [];
@@ -13,11 +14,8 @@ class ApprovalReminderLog extends Model
     protected $casts = [
         'provider_response' => 'array',
         'metadata' => 'array',
-    ];
-
-    protected $dates = [
-        'scheduled_for',
-        'sent_at',
+        'scheduled_for' => 'datetime',
+        'sent_at' => 'datetime',
     ];
 
     public function reminder()

@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Model;
  */
 class AppSetting extends Model
 {
+    use \App\Support\KeepsDateFormat;
     protected $table = 'app_settings';
 
     protected $guarded = [];

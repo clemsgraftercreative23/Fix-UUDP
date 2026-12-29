@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Listkasbank extends Model
 {
+    use \App\Support\KeepsDateFormat;
 
   // public $timestamps = false;
     protected $table = "listkasbank";

@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Reimbursement extends Model
 {
+    use \App\Support\KeepsDateFormat;
 
   // public $timestamps = false;
     protected $table = "reimbursement";

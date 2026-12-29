@@ -8,6 +8,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 
 class User extends Authenticatable
 {
+    use \App\Support\KeepsDateFormat;
     use Notifiable;
 
     /**
