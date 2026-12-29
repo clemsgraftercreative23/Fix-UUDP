@@ -35,8 +35,9 @@ class SettlementExportTest extends TestCase
 
         // Callback-nya menutup semua output buffer (termasuk milik PHPUnit), jadi periksa workbook-nya langsung.
         $callback = new \ReflectionProperty($response->baseResponse, 'callback');
-        $callback->setAccessible(true);
-        $used = (new \ReflectionFunction($callback->getValue($response->baseResponse)))->getStaticVariables();
+        // Laravel membungkus callback aslinya dengan penangkap exception.
+        $wrapper = (new \ReflectionFunction($callback->getValue($response->baseResponse)))->getStaticVariables();
+        $used = (new \ReflectionFunction($wrapper['callback']))->getStaticVariables();
 
         return $used['spreadsheet']->getActiveSheet();
     }

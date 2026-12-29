@@ -1027,7 +1027,7 @@ class PencairanReimbursementController extends Controller
         $writeRow = function (array $values) use ($sheet, &$r) {
             foreach (array_values($values) as $i => $value) {
                 if ($value !== '' && $value !== null) {
-                    $sheet->setCellValueExplicitByColumnAndRow($i + 1, $r, $value, is_string($value) ? DataType::TYPE_STRING : DataType::TYPE_NUMERIC);
+                    $sheet->setCellValueExplicit([$i + 1, $r], $value, is_string($value) ? DataType::TYPE_STRING : DataType::TYPE_NUMERIC);
                 }
             }
             $r++;
