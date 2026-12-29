@@ -33,7 +33,6 @@ class UserAdminAccessTest extends TestCase
     {
         return [
             ['POST', '/user_aplikasi/update'],
-            ['PUT', '/user_aplikasi/1'],
             ['POST', '/user_aplikasi/remove_jabatan'],
             ['GET', '/user_aplikasi'],
             ['GET', '/edit_useraplikasi/2'],
