@@ -4,10 +4,11 @@ namespace Tests\Unit;
 
 use App\Support\MonthRange;
 use PHPUnit\Framework\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class MonthRangeTest extends TestCase
 {
-    /** @dataProvider ranges */
+    #[DataProvider('ranges')]
     public function test_covers_the_whole_month($first, $last, $year, $expected)
     {
         $this->assertSame($expected, MonthRange::between($first, $last, $year));

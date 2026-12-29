@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\PresenceVerifierInterface;
 use Mockery;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class UserAdminAccessTest extends TestCase
 {
@@ -21,7 +22,7 @@ class UserAdminAccessTest extends TestCase
         $this->actingAs((new User)->forceFill(['id' => 1, 'jabatan' => 'Finance']));
     }
 
-    /** @dataProvider adminOnlyRequests */
+    #[DataProvider('adminOnlyRequests')]
     public function test_non_admin_is_blocked($method, $uri)
     {
         $this->call($method, $uri, ['id' => 2, 'hidden_id' => 1, 'id_delete' => 2, 'jabatan' => 'superadmin'])
@@ -66,7 +67,7 @@ class UserAdminAccessTest extends TestCase
         $this->assertSame(1, last($queries[0]['bindings']));
     }
 
-    /** @dataProvider emailForms */
+    #[DataProvider('emailForms')]
     public function test_an_email_already_in_use_is_a_form_error($method, $uri)
     {
         $taken = Mockery::mock(PresenceVerifierInterface::class);

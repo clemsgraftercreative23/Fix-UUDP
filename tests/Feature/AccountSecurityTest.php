@@ -6,6 +6,7 @@ use App\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Support\Facades\DB;
 use Tests\InMemorySchema;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class AccountSecurityTest extends TestCase
 {
@@ -24,7 +25,7 @@ class AccountSecurityTest extends TestCase
         $this->assertSame(0, DB::table('users')->count());
     }
 
-    /** @dataProvider removedEndpoints */
+    #[DataProvider('removedEndpoints')]
     public function test_debug_endpoints_are_gone($uri)
     {
         $this->actingAs($this->makeUser(['jabatan' => 'superadmin']))->get($uri)->assertStatus(404);
@@ -40,7 +41,7 @@ class AccountSecurityTest extends TestCase
         $this->get('/password/reset')->assertStatus(200);
     }
 
-    /** @dataProvider masterDataEndpoints */
+    #[DataProvider('masterDataEndpoints')]
     public function test_master_data_is_admin_only($method, $uri)
     {
         $this->actingAs($this->makeUser(['jabatan' => 'Finance']))->call($method, $uri)->assertStatus(403);

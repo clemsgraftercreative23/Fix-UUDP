@@ -63,7 +63,7 @@ class CashAdvanceTest extends TestCase
         ]);
     }
 
-    private function status(int $id)
+    private function pengajuanStatus(int $id)
     {
         return (int) DB::table('pengajuan')->find($id)->status;
     }
@@ -79,7 +79,7 @@ class CashAdvanceTest extends TestCase
             $this->actingAs($budi)->postJson('/pengajuan/' . $action, [
                 'id_pengajuan' => $id, 'total_pengajuan' => '1', 'nominal_termin' => ['100'], 'date' => ['2026-01-01'],
             ])->assertStatus(403);
-            $this->assertSame($status, $this->status($id), $action);
+            $this->assertSame($status, $this->pengajuanStatus($id), $action);
         }
         $this->assertSame(0, DB::table('pencairan')->count());
     }
@@ -102,7 +102,7 @@ class CashAdvanceTest extends TestCase
         $this->actingAs($head)->postJson('/pengajuan/update', [
             'id_pengajuan' => $id, 'total_pengajuan' => '9.999.999', 'id_list' => [$line, $foreign], 'nominal_pengajuan' => ['750.000,00', '0'],
         ])->assertStatus(200);
-        $this->assertSame(1, $this->status($id));
+        $this->assertSame(1, $this->pengajuanStatus($id));
         $this->assertEquals(750000, DB::table('pengajuan')->find($id)->nominal_pengajuan);
         $this->assertEquals(5, DB::table('list_pengajuan')->find($foreign)->nominal_pengajuan);
 
@@ -111,7 +111,7 @@ class CashAdvanceTest extends TestCase
         $this->actingAs($owner)->postJson('/pengajuan/approveowner', $termin)->assertStatus(200);
         $this->actingAs($owner)->postJson('/pengajuan/approveowner', $termin)->assertStatus(422);
 
-        $this->assertSame(4, $this->status($id));
+        $this->assertSame(4, $this->pengajuanStatus($id));
         $this->assertEquals(100, DB::table('pencairan')->where('id_pengajuan', $id)->sum('nominal'));
     }
 
@@ -121,7 +121,7 @@ class CashAdvanceTest extends TestCase
         $id = $this->pengajuan(['status' => 3]);
 
         $this->actingAs($owner)->postJson('/pengajuan/approveowner', ['id_pengajuan' => $id, 'nominal_termin' => ['80', '80'], 'date' => ['', '']])->assertStatus(422);
-        $this->assertSame(3, $this->status($id));
+        $this->assertSame(3, $this->pengajuanStatus($id));
     }
 
     public function test_numbers_are_unique_and_total_comes_from_the_lines()
@@ -190,7 +190,7 @@ class CashAdvanceTest extends TestCase
 
         $response = $this->actingAs($this->makeUser(['jabatan' => 'Finance']))->post('/storePayment', $this->paymentForm($termin, UploadedFile::fake()->image('a.jpg')));
 
-        $this->assertContains('Periode sudah ditutup', $response->json('errors')[0]);
+        $this->assertStringContainsString('Periode sudah ditutup', $response->json('errors')[0]);
         $this->assertSame('0', (string) DB::table('pencairan')->find($termin)->status);
         $this->assertSame(0, DB::table('detail_pencairan')->count());
         $this->assertSame([], glob($this->publicPath . '/images/file_bukti/*'));
@@ -204,7 +204,7 @@ class CashAdvanceTest extends TestCase
 
         $response = $this->actingAs($this->makeUser(['jabatan' => 'Finance']))->post('/storePayment', $this->paymentForm($termin, UploadedFile::fake()->image('a.jpg')));
 
-        $this->assertContains('Cek dulu di Accurate', $response->json('errors')[0]);
+        $this->assertStringContainsString('Cek dulu di Accurate', $response->json('errors')[0]);
         $this->assertCount(1, $this->accurate->calls);
     }
 

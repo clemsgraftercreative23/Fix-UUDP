@@ -6,6 +6,7 @@ use App\Reimbursement;
 use App\ReimbursementEntertaiment;
 use Tests\InMemorySchema;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class EntertainmentClaimTest extends TestCase
 {
@@ -60,7 +61,7 @@ class EntertainmentClaimTest extends TestCase
         return array_merge($form, $extra);
     }
 
-    /** @dataProvider updateUrls */
+    #[DataProvider('updateUrls')]
     public function test_another_employee_cannot_touch_the_claim($url)
     {
         foreach ([0, 3, 5, 9, 10] as $status) {
@@ -76,7 +77,7 @@ class EntertainmentClaimTest extends TestCase
         }
     }
 
-    /** @dataProvider updateUrls */
+    #[DataProvider('updateUrls')]
     public function test_a_claim_of_another_type_or_past_approval_is_not_editable($url)
     {
         $travel = $this->claim(9, ['reimbursement_type' => 2]);
@@ -92,7 +93,7 @@ class EntertainmentClaimTest extends TestCase
         }
     }
 
-    public function updateUrls(): array
+    public static function updateUrls(): array
     {
         return ['update' => ['reimbursement-entertaiment/'], 'update-approval' => ['reimbursement-entertaiment/update-approval/']];
     }
@@ -186,7 +187,7 @@ class EntertainmentClaimTest extends TestCase
 
         $html = $this->actingAs($this->head)->get("reimbursement-entertaiment/{$claim->id}")->assertOk()->getContent();
 
-        $this->assertRegExp('/<div[^>]*id="app"[^>]*\sv-pre\b/', $html);
+        $this->assertMatchesRegularExpression('/<div[^>]*id="app"[^>]*\sv-pre\b/', $html);
         $this->assertStringNotContainsString('dieksekusi Vue', $html);
     }
 

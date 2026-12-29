@@ -180,6 +180,6 @@ class SettlementTest extends TestCase
         $response = $this->call('POST', '/pencairan-reimbursement', [], [], [], ['CONTENT_LENGTH' => 1024 ** 4]);
 
         $response->assertStatus(413);
-        $this->assertContains('Ukuran file yang diunggah terlalu besar', $response->getContent());
+        $this->assertStringContainsString('Ukuran file yang diunggah terlalu besar', $response->getContent());
     }
 }

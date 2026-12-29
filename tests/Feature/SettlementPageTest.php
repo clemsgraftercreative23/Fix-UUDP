@@ -6,13 +6,15 @@ use App\Reimbursement;
 use Illuminate\Support\Facades\DB;
 use Tests\InMemorySchema;
 use Tests\TestCase;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Setiap halaman detail mendeklarasikan function rupiah(), jadi hanya bisa dirender sekali per proses.
  *
- * @runTestsInSeparateProcesses
- * @preserveGlobalState disabled
  */
+#[RunTestsInSeparateProcesses]
+#[PreserveGlobalState(false)]
 class SettlementPageTest extends TestCase
 {
     use InMemorySchema;
