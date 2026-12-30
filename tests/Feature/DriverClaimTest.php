@@ -195,6 +195,12 @@ class DriverClaimTest extends TestCase
             ->post('reimbursement-driver', $this->form([['1.000']], ['save' => '1', 'attachments' => [[$tooBig]]]))
             ->assertSessionHasErrors('file');
 
+        // Isinya teks walau namanya .jpg: Finance tidak akan bisa membukanya.
+        $notAnImage = new UploadedFile(__FILE__, 'struk.jpg', 'image/jpeg', null, true);
+        $this->actingAs($this->driver)
+            ->post('reimbursement-driver', $this->form([['1.000']], ['save' => '1', 'attachments' => [[$notAnImage]]]))
+            ->assertSessionHasErrors('file');
+
         $this->assertSame(0, Reimbursement::count());
     }
 

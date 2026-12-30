@@ -50,9 +50,6 @@ class TravelReimbursementController extends Controller
      */
     private const MAX_EVIDENCE_MB = 10;
     private const MAX_EVIDENCE_BYTES = self::MAX_EVIDENCE_MB * 1024 * 1024;
-    private const ALLOWED_EVIDENCE_MIMES = [
-        'image/jpeg', 'image/pjpeg', 'image/png', 'application/pdf',
-    ];
 
     /** OCR read results keyed by spl_object_id(UploadedFile), populated by extractReceiptInvoiceNumber(). */
     private array $ocrResultsByFileId = [];
@@ -697,7 +694,7 @@ class TravelReimbursementController extends Controller
         }
 
         // Tipe file juga hanya dibatasi di browser lewat accept="image/*,.pdf".
-        if (!in_array((string) $file->getMimeType(), self::ALLOWED_EVIDENCE_MIMES, true)) {
+        if (!in_array((string) $file->getMimeType(), \App\Support\EvidenceUploadGuard::ALLOWED_MIMES, true)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'file' => ['Tipe file bukti harus JPG, PNG, atau PDF. File "'
                     . $file->getClientOriginalName() . '" ('
