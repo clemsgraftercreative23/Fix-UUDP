@@ -14,6 +14,11 @@ use Illuminate\Validation\ValidationException;
  */
 class EvidenceUploadGuard
 {
+    /** Jenis file bukti yang diterima semua modul, dibaca dari isi file. */
+    public const ALLOWED_MIMES = [
+        'image/jpeg', 'image/pjpeg', 'image/png', 'application/pdf',
+    ];
+
     public static function assertComplete(Request $request): void
     {
         $received = 0;
@@ -22,6 +27,7 @@ class EvidenceUploadGuard
             array_walk_recursive($files, function ($file) use (&$received) {
                 if ($file instanceof UploadedFile) {
                     self::failOnRejectedUpload($file);
+                    self::failOnWrongType($file);
                     $received++;
                 }
             });
@@ -40,6 +46,19 @@ class EvidenceUploadGuard
                 . ($limit > 0 ? ' (the server accepts at most ' . $limit . ' files per submission)' : '')
                 . ', so nothing was saved. Remove some files, save as DRAFT, then add the rest from the draft.',
             ],
+        ]);
+    }
+
+    /** Browser hanya menyaring lewat accept="...", yang bisa dilewati dengan memilih "semua file". */
+    private static function failOnWrongType(UploadedFile $file): void
+    {
+        if (in_array((string) $file->getMimeType(), self::ALLOWED_MIMES, true)) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            'file' => ['Tipe file bukti harus JPG, PNG, atau PDF. File "' . $file->getClientOriginalName() . '" ('
+                . $file->getMimeType() . ') tidak disimpan.'],
         ]);
     }
 
